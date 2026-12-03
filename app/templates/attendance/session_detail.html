@@ -1,0 +1,308 @@
+{% extends "layouts/staff_base.html" %}
+{% block title %}{{ session.session_code }} ({{ session.session_date }}){% endblock %}
+{% block page_title %}Attendance Session Details &mdash; {{ session.session_code }}{% endblock %}
+
+{% block content %}
+<div class="card-clean p-3 p-lg-4 mb-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+      <div class="small fw-bold text-primary">{{ SCHOOL_NAME }}</div>
+      <h2 class="h5 fw-bold mb-0">{{ session.session_code }} &mdash; {{ session.class_name }} (Section {{ session.section_name }}) &bull; {{ session.session_date }}</h2>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      {% if adjacent.prev %}
+      <a href="{{ url_for('attendance.session_detail', session_id=adjacent.prev.id) }}" class="btn btn-outline-secondary btn-sm">
+        <i class="bi bi-chevron-left"></i> {{ adjacent.prev.date }}
+      </a>
+      {% endif %}
+      {% if adjacent.next %}
+      <a href="{{ url_for('attendance.session_detail', session_id=adjacent.next.id) }}" class="btn btn-outline-secondary btn-sm">
+        {{ adjacent.next.date }} <i class="bi bi-chevron-right"></i>
+      </a>
+      {% endif %}
+      <a href="{{ url_for('attendance.sessions', date=session.session_date) }}" class="btn btn-outline-secondary btn-sm">
+        <i class="bi bi-arrow-left me-1"></i> Daily View
+      </a>
+      <a href="{{ url_for('attendance.export_csv', attendance_session_id=session.id) }}" class="btn btn-success btn-sm">
+        <i class="bi bi-download me-1"></i> Export Session CSV
+      </a>
+      {% if session.status == 'open' %}
+      <a href="{{ url_for('attendance.live', class_id=session.class_id, section_id=session.section_id, date=session.session_date) }}" class="btn btn-primary btn-sm">
+        <i class="bi bi-camera-video me-1"></i> Live Attendance
+      </a>
+      <form method="post" action="{{ url_for('attendance.close_session') }}" class="m-0" onsubmit="return confirm('Close session {{ session.session_code }}? Unmarked students will be marked Absent.');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="class_id" value="{{ session.class_id }}">
+        <input type="hidden" name="section_id" value="{{ session.section_id }}">
+        <input type="hidden" name="date" value="{{ session.session_date }}">
+        <button type="submit" class="btn btn-danger btn-sm"><i class="bi bi-lock-fill me-1"></i> Close Session</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="row g-3 small mb-3">
+    <div class="col-md-3">
+      <div class="surface-subtle rounded p-3 h-100">
+        <div class="text-muted">Session &amp; Academic Year</div>
+        <div class="fw-bold mt-1">{{ session.session_code }}</div>
+        <div>{{ session.academic_session_name }}</div>
+      </div>
+    </div>
+    <div class="col-md-3">
+      <div class="surface-subtle rounded p-3 h-100">
+        <div class="text-muted">Class, Section &amp; Date</div>
+        <div class="fw-bold mt-1">{{ session.class_name }} &ndash; Section {{ session.section_name }}</div>
+        <div>{{ session.session_date }} (Cutoff: {{ session.late_cutoff_time }})</div>
+      </div>
+    </div>
+    <div class="col-md-3">
+      <div class="surface-subtle rounded p-3 h-100">
+        <div class="text-muted">Opening Log</div>
+        <div class="fw-bold mt-1">{{ session.opened_at }}</div>
+        <div>By {{ session.opened_by_name }} ({{ session.opened_by_role|title }})</div>
+      </div>
+    </div>
+    <div class="col-md-3">
+      <div class="surface-subtle rounded p-3 h-100">
+        <div class="text-muted">Status &amp; Closing Log</div>
+        <div class="mt-1">
+          {% if session.status == 'open' %}
+            <span class="badge badge-soft-success">Open</span>
+          {% else %}
+            <span class="badge badge-soft-secondary">Closed</span>
+          {% endif %}
+        </div>
+        <div>{{ session.closed_at }} {% if session.closed_by_name != '-' %}by {{ session.closed_by_name }}{% endif %}</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="row g-3 text-center">
+    <div class="col-6 col-md-2"><div class="surface-subtle rounded p-2"><div class="small text-muted">Registered</div><div class="h5 fw-bold mb-0">{{ session.total_students }}</div></div></div>
+    <div class="col-6 col-md-2"><div class="surface-subtle rounded p-2"><div class="small text-muted">Present</div><div class="h5 fw-bold text-success mb-0">{{ session.present_count }}</div></div></div>
+    <div class="col-6 col-md-2"><div class="surface-subtle rounded p-2"><div class="small text-muted">Late</div><div class="h5 fw-bold text-warning mb-0">{{ session.late_count }}</div></div></div>
+    <div class="col-6 col-md-2"><div class="surface-subtle rounded p-2"><div class="small text-muted">Absent</div><div class="h5 fw-bold text-danger mb-0">{{ session.absent_count }}</div></div></div>
+    <div class="col-6 col-md-2"><div class="surface-subtle rounded p-2"><div class="small text-muted">Attendance %</div><div class="h5 fw-bold text-primary mb-0">{{ session.attendance_pct }}%</div></div></div>
+    <div class="col-6 col-md-2">
+      <div class="surface-subtle rounded p-2 h-100 d-flex flex-column justify-content-center">
+        <div class="d-flex justify-content-between small mb-1">
+          <span>Marked</span><strong>{{ session.completion_pct }}%</strong>
+        </div>
+        <div class="progress" style="height: 8px;">
+          <div class="progress-bar bg-primary" role="progressbar" data-progress-width="{{ session.completion_pct }}" aria-valuenow="{{ session.completion_pct }}" aria-valuemin="0" aria-valuemax="100"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="card-clean p-3 p-lg-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+      <h3 class="h6 fw-bold mb-0">Session Student Roster (Sorted by Roll Number &amp; Name)</h3>
+      <div class="small text-muted">Date: {{ session.session_date }} &bull; Showing {{ roster|length }} of {{ pagination.total }} matching student(s)</div>
+    </div>
+    <form method="get" class="d-flex flex-wrap gap-2 align-items-center">
+      <input type="text" name="q" value="{{ filters.q }}" class="form-control form-control-sm" placeholder="Search ID or Name..." style="width: 190px;">
+      <select name="status" class="form-select form-select-sm" style="width: 140px;">
+        <option value="">All Statuses</option>
+        <option value="Present" {% if filters.status == 'Present' %}selected{% endif %}>Present</option>
+        <option value="Late" {% if filters.status == 'Late' %}selected{% endif %}>Late</option>
+        <option value="Absent" {% if filters.status == 'Absent' %}selected{% endif %}>Absent</option>
+        <option value="Excused" {% if filters.status == 'Excused' %}selected{% endif %}>Excused</option>
+        <option value="Unmarked" {% if filters.status == 'Unmarked' %}selected{% endif %}>Unmarked</option>
+      </select>
+      <button type="submit" class="btn btn-primary btn-sm">Filter</button>
+      <a href="{{ url_for('attendance.session_detail', session_id=session.id) }}" class="btn btn-outline-secondary btn-sm">Reset</a>
+    </form>
+  </div>
+
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead class="table-light">
+        <tr>
+          <th>Roll</th>
+          <th>Student ID</th>
+          <th>Student Name</th>
+          <th>Class &amp; Section</th>
+          <th>Status</th>
+          <th>Check-in Time</th>
+          <th>Verification</th>
+          <th>Remarks</th>
+          <th class="text-end">Correct</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in roster %}
+        <tr>
+          <td class="fw-semibold">{{ row.roll_number }}</td>
+          <td><code>{{ row.student_id }}</code></td>
+          <td>
+            <a href="{{ url_for('students.profile', student_pk=row.student_pk) }}" class="fw-semibold text-decoration-none">
+              {{ row.full_name }}
+            </a>
+          </td>
+          <td class="small">{{ row.class_name }} &ndash; Sec {{ row.section_name }}</td>
+          <td>
+            {% if row.status == 'Present' %}
+              <span class="badge badge-soft-success">Present</span>
+            {% elif row.status == 'Late' %}
+              <span class="badge badge-soft-warning">Late</span>
+            {% elif row.status == 'Absent' %}
+              <span class="badge badge-soft-danger">Absent</span>
+            {% elif row.status == 'Excused' %}
+              <span class="badge badge-soft-primary">Excused</span>
+            {% else %}
+              <span class="badge badge-soft-secondary">Unmarked</span>
+            {% endif %}
+          </td>
+          <td class="text-nowrap">{{ row.check_in_time }}</td>
+          <td><span class="badge badge-soft-secondary">{{ row.verification_label }}</span></td>
+          <td class="small text-muted">{{ row.remarks }}</td>
+          <td class="text-end">
+            <button type="button" class="btn btn-outline-primary btn-sm open-det-corr-btn"
+                    data-student-pk="{{ row.student_pk }}"
+                    data-student-name="{{ row.full_name }}"
+                    data-student-id="{{ row.student_id }}"
+                    data-status="{{ row.status }}"
+                    data-checkin="{{ '' if row.check_in_time == '-' else row.check_in_time }}"
+                    data-remarks="{{ '' if row.remarks == '-' else row.remarks }}">
+              <i class="bi bi-pencil-square"></i> Edit
+            </button>
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="9" class="text-center text-muted py-4">No active students match the filter in this session.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% if pagination.pages > 1 %}
+  <nav class="mt-3">
+    <ul class="pagination pagination-sm justify-content-end mb-0">
+      {% if pagination.has_prev %}
+        <li class="page-item"><a class="page-link" href="{{ url_for('attendance.session_detail', session_id=session.id, page=pagination.page - 1, q=filters.q, status=filters.status) }}">Previous</a></li>
+      {% endif %}
+      <li class="page-item disabled"><span class="page-link">Page {{ pagination.page }} of {{ pagination.pages }}</span></li>
+      {% if pagination.has_next %}
+        <li class="page-item"><a class="page-link" href="{{ url_for('attendance.session_detail', session_id=session.id, page=pagination.page + 1, q=filters.q, status=filters.status) }}">Next</a></li>
+      {% endif %}
+    </ul>
+  </nav>
+  {% endif %}
+</div>
+
+<!-- Correction Modal -->
+<div class="modal fade" id="detailCorrectionModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <form id="detailCorrectionForm">
+        <div class="modal-header">
+          <h5 class="modal-title fw-bold"><i class="bi bi-pencil-square text-primary me-1"></i> Correct Attendance Record</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <div id="detCorrAlert" class="alert d-none small mb-3"></div>
+          <div class="surface-subtle rounded p-2 mb-3 small" id="detCorrStudentInfo"></div>
+          <input type="hidden" id="detCorrStudentPk">
+          <div class="row g-2 mb-3">
+            <div class="col-6">
+              <label class="form-label small fw-semibold" for="detCorrDate">Date</label>
+              <input type="date" id="detCorrDate" value="{{ session.session_date }}" class="form-control form-control-sm" readonly>
+            </div>
+            <div class="col-6">
+              <label class="form-label small fw-semibold" for="detCorrStatus">Status *</label>
+              <select id="detCorrStatus" class="form-select form-select-sm" required>
+                <option value="Present">Present</option>
+                <option value="Late">Late</option>
+                <option value="Absent">Absent</option>
+                <option value="Excused">Excused</option>
+              </select>
+            </div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold" for="detCorrCheckIn">Check-in Time (optional for Present/Late)</label>
+            <input type="time" step="1" id="detCorrCheckIn" class="form-control form-control-sm">
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold" for="detCorrReason">Reason for Correction *</label>
+            <textarea id="detCorrReason" rows="2" class="form-control form-control-sm" placeholder="Provide reason for manual adjustment..." required></textarea>
+          </div>
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" id="detCorrConfirm" required>
+            <label class="form-check-label small" for="detCorrConfirm">
+              Confirm this change and log it in the audit trail.
+            </label>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm fw-semibold">Confirm &amp; Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  const modalEl = document.getElementById('detailCorrectionModal');
+  const modal = modalEl ? new bootstrap.Modal(modalEl) : null;
+  const form = document.getElementById('detailCorrectionForm');
+  const pkInput = document.getElementById('detCorrStudentPk');
+  const infoBox = document.getElementById('detCorrStudentInfo');
+  const dateInput = document.getElementById('detCorrDate');
+  const statusSelect = document.getElementById('detCorrStatus');
+  const checkInInput = document.getElementById('detCorrCheckIn');
+  const reasonInput = document.getElementById('detCorrReason');
+  const confirmCheck = document.getElementById('detCorrConfirm');
+  const alertBox = document.getElementById('detCorrAlert');
+
+  document.querySelectorAll('.open-det-corr-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!modal) return;
+      pkInput.value = btn.dataset.studentPk;
+      infoBox.innerHTML = `<strong>${SRRL.escapeHtml(btn.dataset.studentName)}</strong> (<code>${SRRL.escapeHtml(btn.dataset.studentId)}</code>)`;
+      statusSelect.value = ['Present', 'Late', 'Absent', 'Excused'].includes(btn.dataset.status) ? btn.dataset.status : 'Present';
+      checkInInput.value = btn.dataset.checkin || '';
+      reasonInput.value = btn.dataset.remarks || '';
+      confirmCheck.checked = false;
+      alertBox.className = 'alert d-none small mb-3';
+      modal.show();
+    });
+  });
+
+  if (form) {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!confirmCheck.checked) return;
+      const { ok, data } = await SRRL.fetchJson('/attendance/api/manual', {
+        method: 'POST',
+        body: JSON.stringify({
+          student_pk: Number(pkInput.value),
+          date: dateInput.value,
+          status: statusSelect.value,
+          check_in_time: checkInInput.value || null,
+          remarks: reasonInput.value.trim(),
+          verification_method: 'manual_corrected',
+          allow_update: true,
+        }),
+      });
+      if (ok && data.ok) {
+        modal.hide();
+        window.location.reload();
+      } else {
+        alertBox.className = 'alert alert-danger small mb-3';
+        alertBox.textContent = data.message || 'Could not save attendance correction.';
+      }
+    });
+  }
+});
+</script>
+{% endblock %}

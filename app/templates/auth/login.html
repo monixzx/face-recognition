@@ -1,0 +1,70 @@
+{% extends "layouts/public_base.html" %}
+{% block title %}Staff Login{% endblock %}
+
+{% block content %}
+<div class="container py-5">
+  <div class="row justify-content-center">
+    <div class="col-md-7 col-lg-5">
+      <div class="card-clean p-4 p-lg-5">
+        <div class="text-center mb-4">
+          <img src="{{ url_for('static', filename='img/school-logo.svg') }}" alt="School Crest" width="64" height="64" class="mb-2">
+          <div class="small fw-bold text-primary text-uppercase">{{ SCHOOL_NAME }}</div>
+          <h1 class="h4 fw-bold mt-1 mb-1">{{ APP_NAME }}</h1>
+          <p class="text-muted small mb-0">Authorized Staff Portal (Administrators &amp; Teachers Only)</p>
+        </div>
+
+        <form method="post" action="{{ url_for('auth.login', next=request.args.get('next', '')) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+          <div class="mb-3">
+            <label class="form-label fw-semibold">Staff Role</label>
+            <div class="btn-group w-100" role="group">
+              <input type="radio" class="btn-check" name="role" id="roleAdmin" value="admin" {% if selected_role == 'admin' %}checked{% endif %}>
+              <label class="btn btn-outline-primary" for="roleAdmin">
+                <i class="bi bi-shield-lock me-1"></i> Administrator
+              </label>
+              <input type="radio" class="btn-check" name="role" id="roleTeacher" value="teacher" {% if selected_role != 'admin' %}checked{% endif %}>
+              <label class="btn btn-outline-primary" for="roleTeacher">
+                <i class="bi bi-person-badge me-1"></i> Teacher
+              </label>
+            </div>
+          </div>
+
+          <div class="mb-3">
+            <label for="username" class="form-label fw-semibold">Username</label>
+            <div class="input-group">
+              <span class="input-group-text"><i class="bi bi-person"></i></span>
+              <input type="text" class="form-control" id="username" name="username" required autofocus autocomplete="username">
+            </div>
+          </div>
+
+          <div class="mb-3">
+            <label for="password" class="form-label fw-semibold">Password</label>
+            <div class="input-group">
+              <span class="input-group-text"><i class="bi bi-key"></i></span>
+              <input type="password" class="form-control" id="password" name="password" required autocomplete="current-password">
+            </div>
+          </div>
+
+          <div class="d-flex justify-content-between align-items-center mb-4">
+            <div class="form-check">
+              <input class="form-check-input" type="checkbox" id="remember" name="remember">
+              <label class="form-check-label small" for="remember">Keep session active</label>
+            </div>
+            <span class="small text-muted"><i class="bi bi-lock-fill"></i> Protected Session</span>
+          </div>
+
+          <button type="submit" class="btn btn-primary w-100 py-2 fw-semibold">
+            <i class="bi bi-box-arrow-in-right me-1"></i> Sign In to Attendance Portal
+          </button>
+        </form>
+
+        <div class="alert alert-light border mt-4 mb-0 small text-muted">
+          <i class="bi bi-info-circle text-primary me-1"></i>
+          Students do not have login access to this portal. Contact the School Administrator for staff credentials.
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

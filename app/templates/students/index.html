@@ -1,0 +1,247 @@
+{% extends "layouts/staff_base.html" %}
+{% block title %}Students Directory{% endblock %}
+{% block page_title %}Students Directory (Organized by Class){% endblock %}
+
+{% block content %}
+<!-- Class Quick-Filter Strip (Nursery to Grade 12) -->
+<div class="card-clean p-3 mb-4">
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+    <span class="small fw-bold text-muted text-uppercase">Browse by Class (Nursery &ndash; Grade 12)</span>
+    <span class="small text-muted">Total Matched: <strong>{{ pagination.total }}</strong> student(s)</span>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    <a href="{{ url_for('students.index', academic_session_id=filters.academic_session_id, q=filters.q, face_status=filters.face_status, sort_by=filters.sort_by, sort_dir=filters.sort_dir) }}"
+       class="btn btn-sm {% if not filters.class_id %}btn-primary{% else %}btn-outline-secondary{% endif %}">
+      All Classes
+    </a>
+    {% for cls in classes %}
+      {% set cnt = class_counts.get(cls.id, 0) %}
+      <a href="{{ url_for('students.index', academic_session_id=filters.academic_session_id, class_id=cls.id, q=filters.q, face_status=filters.face_status, sort_by=filters.sort_by, sort_dir=filters.sort_dir) }}"
+         class="btn btn-sm {% if filters.class_id == cls.id %}btn-primary{% else %}btn-outline-secondary{% endif %}">
+        {{ cls.name }} <span class="badge {% if filters.class_id == cls.id %}bg-light text-primary{% else %}badge-soft-secondary{% endif %} ms-1">{{ cnt }}</span>
+      </a>
+    {% endfor %}
+  </div>
+</div>
+
+<!-- Search, Filter & Sort Bar -->
+<div class="card-clean p-3 p-lg-4 mb-4">
+  <form method="get" class="row g-2 align-items-end">
+    <div class="col-md-3">
+      <label class="form-label small fw-semibold" for="stuSearchInput">Search Student ID or Name</label>
+      <input type="text" id="stuSearchInput" name="q" value="{{ filters.q }}" class="form-control form-control-sm" placeholder="e.g., SRRL-2083-001 or Aarav">
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold" for="stuSessionSelect">Academic Session</label>
+      <select name="academic_session_id" id="stuSessionSelect" class="form-select form-select-sm">
+        {% for sess in academic_sessions %}
+          <option value="{{ sess.id }}" {% if filters.academic_session_id == sess.id %}selected{% endif %}>{{ sess.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold" for="filterClassSelect">Class</label>
+      <select name="class_id" id="filterClassSelect" class="form-select form-select-sm">
+        <option value="">All Classes</option>
+        {% for cls in classes %}
+          <option value="{{ cls.id }}" {% if filters.class_id == cls.id %}selected{% endif %}>{{ cls.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-1">
+      <label class="form-label small fw-semibold" for="filterSectionSelect">Section</label>
+      <select name="section_id" id="filterSectionSelect" class="form-select form-select-sm">
+        <option value="">All</option>
+        {% for sec in sections %}
+          <option value="{{ sec.id }}" data-class-id="{{ sec.class_id }}" {% if filters.section_id == sec.id %}selected{% endif %}>{{ sec.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold" for="stuFaceStatus">Face Status</label>
+      <select name="face_status" id="stuFaceStatus" class="form-select form-select-sm">
+        <option value="">All</option>
+        <option value="registered" {% if filters.face_status == 'registered' %}selected{% endif %}>Registered</option>
+        <option value="pending" {% if filters.face_status == 'pending' %}selected{% endif %}>Pending</option>
+        <option value="alternative" {% if filters.face_status == 'alternative' %}selected{% endif %}>Manual Only</option>
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold" for="stuSortBy">Sort By</label>
+      <div class="input-group input-group-sm">
+        <select name="sort_by" id="stuSortBy" class="form-select">
+          <option value="class_roll" {% if filters.sort_by == 'class_roll' %}selected{% endif %}>Class &amp; Roll</option>
+          <option value="roll" {% if filters.sort_by == 'roll' %}selected{% endif %}>Roll Number</option>
+          <option value="name" {% if filters.sort_by == 'name' %}selected{% endif %}>Full Name</option>
+          <option value="student_id" {% if filters.sort_by == 'student_id' %}selected{% endif %}>Student ID</option>
+          <option value="reg_date" {% if filters.sort_by == 'reg_date' %}selected{% endif %}>Reg. Date</option>
+        </select>
+        <select name="sort_dir" class="form-select" style="max-width: 72px;">
+          <option value="asc" {% if filters.sort_dir == 'asc' %}selected{% endif %}>Asc</option>
+          <option value="desc" {% if filters.sort_dir == 'desc' %}selected{% endif %}>Desc</option>
+        </select>
+      </div>
+    </div>
+    <div class="col-12 d-flex flex-wrap justify-content-end gap-2 mt-2">
+      <button type="submit" class="btn btn-primary btn-sm px-3"><i class="bi bi-funnel me-1"></i> Apply Filters</button>
+      <a href="{{ url_for('students.index') }}" class="btn btn-outline-secondary btn-sm">Reset</a>
+      {% if current_user.role == 'admin' or current_user.can_register_students %}
+      <a href="{{ url_for('students.register') }}" class="btn btn-success btn-sm"><i class="bi bi-plus-lg me-1"></i> Register Student</a>
+      {% endif %}
+    </div>
+  </form>
+</div>
+
+<!-- Organized Student Records Table -->
+<div class="card-clean p-3 p-lg-4">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <div class="small text-muted">
+      Showing {{ students|length }} of {{ pagination.total }} student(s) (Page {{ pagination.page }} of {{ pagination.pages or 1 }})
+    </div>
+    <div class="small text-muted">Click any student name to open their Attendance Profile &amp; Calendar</div>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead class="table-light">
+        <tr>
+          <th>Roll</th>
+          <th>Photo</th>
+          <th>Student ID</th>
+          <th>Full Name</th>
+          <th>Class / Section</th>
+          <th>Contact (Masked)</th>
+          <th>Consent &amp; Face</th>
+          <th>Reg. Date</th>
+          <th class="text-end">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% set ns = namespace(last_class_id=None) %}
+        {% for st in students %}
+          {% if filters.sort_by == 'class_roll' and ns.last_class_id != st.class_id %}
+            {% set ns.last_class_id = st.class_id %}
+            <tr class="table-light">
+              <td colspan="9" class="fw-bold text-primary small py-2">
+                <i class="bi bi-mortarboard me-1"></i> {{ st.school_class.name }}
+                <span class="badge badge-soft-primary ms-1">{{ class_counts.get(st.class_id, 0) }} student(s)</span>
+              </td>
+            </tr>
+          {% endif %}
+        <tr>
+          <td class="fw-semibold">{{ st.roll_number }}</td>
+          <td>
+            {% if st.photo_filename %}
+              <img src="{{ url_for('students.photo', student_pk=st.id) }}" alt="Photo" class="rounded-circle border" width="38" height="38" style="object-fit: cover;">
+            {% else %}
+              <span class="d-inline-flex align-items-center justify-content-center rounded-circle bg-primary-subtle text-primary fw-bold" style="width: 38px; height: 38px;">
+                {{ st.full_name[0]|upper }}
+              </span>
+            {% endif %}
+          </td>
+          <td><code>{{ st.student_id }}</code></td>
+          <td>
+            <a href="{{ url_for('students.profile', student_pk=st.id) }}" class="fw-semibold text-decoration-none">
+              {{ st.full_name }}
+            </a>
+            {% if st.gender %}<div><small class="text-muted">{{ st.gender }}</small></div>{% endif %}
+          </td>
+          <td>{{ st.school_class.name }} &ndash; Sec {{ st.section.name }}</td>
+          <td class="small text-muted">
+            {% if st.masked_gmail %}<div><i class="bi bi-envelope me-1"></i>{{ st.masked_gmail }}</div>{% endif %}
+            {% if st.masked_phone %}<div><i class="bi bi-telephone me-1"></i>{{ st.masked_phone }}</div>{% endif %}
+            {% if not st.masked_gmail and not st.masked_phone %}-{% endif %}
+          </td>
+          <td>
+            {% if st.alternative_attendance_only %}
+              <span class="badge badge-soft-secondary">Manual Alternative Only</span>
+            {% elif st.has_face_registered %}
+              <span class="badge badge-soft-success"><i class="bi bi-shield-check me-1"></i>Face Template Active</span>
+            {% elif st.biometric_consent %}
+              <span class="badge badge-soft-warning">Consent OK &bull; Face Pending</span>
+            {% else %}
+              <span class="badge badge-soft-danger">No Consent</span>
+            {% endif %}
+          </td>
+          <td class="small text-nowrap">{{ st.registration_date.strftime('%Y-%m-%d') }}</td>
+          <td class="text-end text-nowrap">
+            <div class="btn-group btn-group-sm">
+              <a href="{{ url_for('students.profile', student_pk=st.id) }}" class="btn btn-outline-primary" title="Student Profile & Attendance Calendar">
+                <i class="bi bi-person-vcard"></i>
+              </a>
+              {% if st.biometric_consent and not st.alternative_attendance_only %}
+                {% if not st.has_face_registered or current_user.role == 'admin' %}
+                <a href="{{ url_for('face.register_face', student_pk=st.id) }}" class="btn btn-outline-info" title="Register/Update Face">
+                  <i class="bi bi-person-bounding-box"></i>
+                </a>
+                {% endif %}
+              {% endif %}
+              {% if current_user.role == 'admin' or current_user.can_register_students %}
+              <a href="{{ url_for('students.edit', student_pk=st.id) }}" class="btn btn-outline-secondary" title="Edit Student">
+                <i class="bi bi-pencil"></i>
+              </a>
+              {% endif %}
+              {% if current_user.role == 'admin' and st.has_face_registered %}
+              <form method="post" action="{{ url_for('face.remove_face', student_pk=st.id) }}" class="d-inline" onsubmit="return confirm('Remove biometric template for {{ st.full_name }}?');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn btn-outline-warning" title="Remove Face Template"><i class="bi bi-eraser"></i></button>
+              </form>
+              {% endif %}
+              {% if current_user.role == 'admin' %}
+              <form method="post" action="{{ url_for('students.delete', student_pk=st.id) }}" class="d-inline" onsubmit="return confirm('Delete student {{ st.full_name }} and all associated records?');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn btn-outline-danger" title="Delete Student"><i class="bi bi-trash"></i></button>
+              </form>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="9" class="text-center text-muted py-5">
+            <i class="bi bi-people fs-3 d-block mb-2"></i>
+            No students matched the current filters.
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% if pagination.pages > 1 %}
+  <nav class="mt-3" aria-label="Students directory pagination">
+    <ul class="pagination pagination-sm justify-content-end mb-0">
+      {% if pagination.has_prev %}
+        <li class="page-item">
+          <a class="page-link" href="{{ url_for('students.index', page=pagination.prev_num, **filters) }}">Previous</a>
+        </li>
+      {% endif %}
+      <li class="page-item disabled"><span class="page-link">Page {{ pagination.page }} of {{ pagination.pages }}</span></li>
+      {% if pagination.has_next %}
+        <li class="page-item">
+          <a class="page-link" href="{{ url_for('students.index', page=pagination.next_num, **filters) }}">Next</a>
+        </li>
+      {% endif %}
+    </ul>
+  </nav>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  SRRL.bindClassSectionFilter('filterClassSelect', 'filterSectionSelect', true);
+  const sessEl = document.getElementById('stuSessionSelect');
+  const clsEl = document.getElementById('filterClassSelect');
+  const secEl = document.getElementById('filterSectionSelect');
+  if (sessEl && clsEl && secEl) {
+    sessEl.addEventListener('change', () => {
+      SRRL.loadDynamicClasses(sessEl, clsEl, secEl, {
+        classPlaceholder: 'All Classes',
+        sectionPlaceholder: 'All',
+      });
+    });
+  }
+});
+</script>
+{% endblock %}

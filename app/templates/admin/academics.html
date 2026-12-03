@@ -1,0 +1,180 @@
+{% extends "layouts/staff_base.html" %}
+{% block title %}Classes &amp; Sessions{% endblock %}
+{% block page_title %}Manage Classes, Sections &amp; Academic Sessions{% endblock %}
+
+{% block content %}
+<div class="row g-4 mb-4">
+  <!-- Academic Sessions -->
+  <div class="col-lg-4">
+    <div class="card-clean p-3 p-lg-4 h-100">
+      <h2 class="h6 fw-bold mb-3">Create Academic Session</h2>
+      <form method="post" action="{{ url_for('admin.create_academic_session') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="mb-2">
+          <label class="form-label small fw-semibold">Session Name *</label>
+          <input type="text" name="name" class="form-control form-control-sm" placeholder="2084 BS (2027-2028)" required>
+        </div>
+        <div class="row g-2 mb-2">
+          <div class="col-6">
+            <label class="form-label small fw-semibold">Start Date *</label>
+            <input type="date" name="start_date" class="form-control form-control-sm" required>
+          </div>
+          <div class="col-6">
+            <label class="form-label small fw-semibold">End Date *</label>
+            <input type="date" name="end_date" class="form-control form-control-sm" required>
+          </div>
+        </div>
+        <div class="form-check mb-3">
+          <input class="form-check-input" type="checkbox" id="setSessCurrent" name="is_current" checked>
+          <label class="form-check-label small" for="setSessCurrent">Set as current active session</label>
+        </div>
+        <button type="submit" class="btn btn-primary btn-sm w-100">Add Session</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Create Class -->
+  <div class="col-lg-4">
+    <div class="card-clean p-3 p-lg-4 h-100">
+      <h2 class="h6 fw-bold mb-3">Create Class / Grade</h2>
+      <form method="post" action="{{ url_for('admin.create_class') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="mb-2">
+          <label class="form-label small fw-semibold">Academic Session *</label>
+          <select name="academic_session_id" class="form-select form-select-sm" required>
+            {% for sess in sessions %}
+              <option value="{{ sess.id }}" {% if sess.is_current %}selected{% endif %}>{{ sess.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="mb-2">
+          <label class="form-label small fw-semibold">Class Name *</label>
+          <input type="text" name="name" class="form-control form-control-sm" placeholder="e.g., Grade 11" required>
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Numeric Level (for sorting)</label>
+          <input type="number" name="numeric_level" class="form-control form-control-sm" placeholder="-2 (Nursery) to 12">
+        </div>
+        <button type="submit" class="btn btn-primary btn-sm w-100 mb-2">Add Class</button>
+      </form>
+      <form method="post" action="{{ url_for('admin.provision_standard_classes') }}" class="border-top pt-2 mt-2">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="academic_session_id" value="{{ current_academic_session.id if current_academic_session else (sessions[0].id if sessions else '') }}">
+        <button type="submit" class="btn btn-outline-success btn-sm w-100" title="Safely add missing Nursery through Grade 12 classes without duplicating existing ones">
+          <i class="bi bi-magic me-1"></i> Provision Nursery &ndash; Grade 12
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Create Section -->
+  <div class="col-lg-4">
+    <div class="card-clean p-3 p-lg-4 h-100">
+      <h2 class="h6 fw-bold mb-3">Create Section</h2>
+      <form method="post" action="{{ url_for('admin.create_section') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="mb-2">
+          <label class="form-label small fw-semibold">Class *</label>
+          <select name="class_id" class="form-select form-select-sm" required>
+            {% for cls in classes %}
+              <option value="{{ cls.id }}">{{ cls.name }} ({{ cls.academic_session.name }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="row g-2 mb-2">
+          <div class="col-6">
+            <label class="form-label small fw-semibold">Section Name *</label>
+            <input type="text" name="name" class="form-control form-control-sm" placeholder="A" required>
+          </div>
+          <div class="col-6">
+            <label class="form-label small fw-semibold">Room Number</label>
+            <input type="text" name="room_number" class="form-control form-control-sm" placeholder="205">
+          </div>
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Class Teacher</label>
+          <select name="class_teacher_id" class="form-select form-select-sm">
+            <option value="">Unassigned</option>
+            {% for t in teachers %}
+              <option value="{{ t.id }}">{{ t.full_name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <button type="submit" class="btn btn-primary btn-sm w-100">Add Section</button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Existing Structure Tables -->
+<div class="row g-4">
+  <div class="col-lg-5">
+    <div class="card-clean p-3 p-lg-4">
+      <h2 class="h6 fw-bold mb-3">Academic Sessions</h2>
+      <table class="table table-sm align-middle mb-0">
+        <thead class="table-light">
+          <tr>
+            <th>Session</th>
+            <th>Dates</th>
+            <th>Status</th>
+            <th class="text-end">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for sess in sessions %}
+          <tr>
+            <td class="fw-semibold">{{ sess.name }}</td>
+            <td class="small text-muted">{{ sess.start_date }} to {{ sess.end_date }}</td>
+            <td>
+              {% if sess.is_current %}
+                <span class="badge badge-soft-success">Current</span>
+              {% else %}
+                <span class="badge badge-soft-secondary">Inactive</span>
+              {% endif %}
+            </td>
+            <td class="text-end">
+              {% if not sess.is_current %}
+              <form method="post" action="{{ url_for('admin.set_current_session', session_id=sess.id) }}" class="m-0">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn btn-outline-primary btn-sm">Set Current</button>
+              </form>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="col-lg-7">
+    <div class="card-clean p-3 p-lg-4">
+      <h2 class="h6 fw-bold mb-3">Classes &amp; Sections</h2>
+      <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+          <thead class="table-light">
+            <tr>
+              <th>Class</th>
+              <th>Session</th>
+              <th>Section</th>
+              <th>Room</th>
+              <th>Class Teacher</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for sec in sections %}
+            <tr>
+              <td class="fw-semibold">{{ sec.school_class.name }}</td>
+              <td class="small text-muted">{{ sec.school_class.academic_session.name }}</td>
+              <td><span class="badge badge-soft-primary">Section {{ sec.name }}</span></td>
+              <td class="small">{{ sec.room_number or '-' }}</td>
+              <td class="small">{{ sec.class_teacher.full_name if sec.class_teacher else 'Unassigned' }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

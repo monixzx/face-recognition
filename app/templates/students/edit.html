@@ -1,0 +1,115 @@
+{% extends "layouts/staff_base.html" %}
+{% block title %}Edit Student{% endblock %}
+{% block page_title %}Update Student Record{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-lg-9">
+    <div class="card-clean p-4">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <div>
+          <h2 class="h5 fw-bold mb-0">{{ student.full_name }} (<code>{{ student.student_id }}</code>)</h2>
+          <small class="text-muted">Student ID is permanent. Updating consent/opt-out automatically enforces biometric privacy rules.</small>
+        </div>
+        <a href="{{ url_for('students.index') }}" class="btn btn-outline-secondary btn-sm">Back to Directory</a>
+      </div>
+
+      <form method="post" enctype="multipart/form-data">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="row g-3">
+          <div class="col-md-4">
+            <label class="form-label fw-semibold">Student ID</label>
+            <input type="text" class="form-control" value="{{ student.student_id }}" disabled>
+          </div>
+          <div class="col-md-8">
+            <label class="form-label fw-semibold" for="full_name">Full Name *</label>
+            <input type="text" class="form-control" id="full_name" name="full_name" value="{{ student.full_name }}" required>
+          </div>
+
+          <div class="col-md-4">
+            <label class="form-label fw-semibold" for="editClassSelect">Class *</label>
+            <select class="form-select" id="editClassSelect" name="class_id" required>
+              {% for cls in classes %}
+                <option value="{{ cls.id }}" {% if student.class_id == cls.id %}selected{% endif %}>{{ cls.name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label fw-semibold" for="editSectionSelect">Section *</label>
+            <select class="form-select" id="editSectionSelect" name="section_id" required>
+              {% for sec in sections %}
+                <option value="{{ sec.id }}" data-class-id="{{ sec.class_id }}" {% if student.section_id == sec.id %}selected{% endif %}>{{ sec.name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label fw-semibold" for="roll_number">Roll Number *</label>
+            <input type="number" min="1" class="form-control" id="roll_number" name="roll_number" value="{{ student.roll_number }}" required>
+          </div>
+
+          <div class="col-md-4">
+            <label class="form-label fw-semibold" for="gender">Gender</label>
+            <select class="form-select" id="gender" name="gender">
+              <option value="">Not specified</option>
+              {% for g in ['Female', 'Male', 'Other', 'Prefer not to say'] %}
+                <option value="{{ g }}" {% if student.gender == g %}selected{% endif %}>{{ g }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label fw-semibold" for="gmail">Gmail Address</label>
+            <input type="email" class="form-control" id="gmail" name="gmail" value="{{ student.gmail }}">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label fw-semibold" for="phone">Phone Number</label>
+            <input type="text" class="form-control" id="phone" name="phone" value="{{ student.phone }}">
+          </div>
+
+          <div class="col-md-6">
+            <label class="form-label fw-semibold" for="photo">Replace Photograph (Optional)</label>
+            <input type="file" class="form-control" id="photo" name="photo" accept="image/png,image/jpeg,image/webp">
+          </div>
+          <div class="col-md-6 d-flex align-items-end">
+            {% if student.photo_filename %}
+              <div class="d-flex align-items-center gap-2">
+                <img src="{{ url_for('students.photo', student_pk=student.id) }}" alt="Current photo" class="rounded border" width="52" height="52" style="object-fit: cover;">
+                <span class="small text-muted">Current protected photograph</span>
+              </div>
+            {% endif %}
+          </div>
+        </div>
+
+        <hr class="my-4">
+        <div class="bg-light border rounded p-3 mb-4">
+          <h3 class="h6 fw-bold text-primary mb-2">Biometric Consent &amp; Opt-Out</h3>
+          <div class="form-check mb-2">
+            <input class="form-check-input" type="checkbox" id="biometric_consent" name="biometric_consent" {% if student.biometric_consent %}checked{% endif %}>
+            <label class="form-check-label" for="biometric_consent">
+              Informed biometric consent recorded
+            </label>
+          </div>
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" id="alternative_attendance_only" name="alternative_attendance_only" {% if student.alternative_attendance_only %}checked{% endif %}>
+            <label class="form-check-label" for="alternative_attendance_only">
+              Alternative manual attendance only (withdraws/disables biometric template)
+            </label>
+          </div>
+        </div>
+
+        <div class="d-flex justify-content-end gap-2">
+          <a href="{{ url_for('students.index') }}" class="btn btn-outline-secondary">Cancel</a>
+          <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i> Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  SRRL.bindClassSectionFilter('editClassSelect', 'editSectionSelect', false);
+});
+</script>
+{% endblock %}

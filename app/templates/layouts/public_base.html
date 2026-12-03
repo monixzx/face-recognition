@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en"
+      data-srrl-auth="{{ '1' if current_user.is_authenticated else '0' }}"
+      data-srrl-pref="{{ current_user.theme_preference if current_user.is_authenticated else 'system' }}"
+      data-srrl-key="{{ ('srrl_theme_' ~ current_user.role ~ '_' ~ current_user.id) if current_user.is_authenticated else 'srrl_theme_guest' }}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>{% block title %}{{ APP_SHORT_NAME }}{% endblock %} | {{ SCHOOL_NAME }}</title>
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var auth = root.getAttribute('data-srrl-auth') === '1';
+      var pref = root.getAttribute('data-srrl-pref') || 'system';
+      var key = root.getAttribute('data-srrl-key') || 'srrl_theme_guest';
+      window.__SRRL_THEME_CTX__ = { authenticated: auth, storageKey: key, serverPref: pref };
+      if (!auth) {
+        try {
+          var saved = localStorage.getItem(key);
+          if (saved === 'light' || saved === 'dark' || saved === 'system') pref = saved;
+        } catch (e) {}
+      } else {
+        try { localStorage.setItem(key, pref); } catch (e) {}
+      }
+      var resolved = (pref === 'light' || pref === 'dark')
+        ? pref
+        : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      root.setAttribute('data-bs-theme', resolved);
+      root.setAttribute('data-theme-pref', pref);
+    })();
+  </script>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+  <link href="{{ url_for('static', filename='css/style.css') }}" rel="stylesheet">
+</head>
+<body class="d-flex flex-column min-vh-100">
+  <nav class="navbar navbar-expand-lg navbar-dark school-navbar sticky-top">
+    <div class="container">
+      <a class="navbar-brand d-flex align-items-center gap-2" href="{{ url_for('main.index') }}">
+        <img src="{{ url_for('static', filename='img/school-logo.svg') }}" alt="School Logo" width="40" height="40">
+        <div>
+          <div class="fw-bold lh-sm" style="font-size: 1rem;">{{ SCHOOL_NAME }}</div>
+          <div class="text-white-50" style="font-size: 0.75rem;">{{ APP_NAME }}</div>
+        </div>
+      </a>
+      <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#publicNavbar">
+        <span class="navbar-toggler-icon"></span>
+      </button>
+      <div class="collapse navbar-collapse" id="publicNavbar">
+        <ul class="navbar-nav ms-auto align-items-lg-center gap-lg-2">
+          <li class="nav-item">
+            <a class="nav-link" href="{{ url_for('main.index') }}">Home</a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link" href="{{ url_for('main.privacy_policy') }}">Biometric Privacy &amp; Policy</a>
+          </li>
+          <li class="nav-item dropdown">
+            <button class="btn btn-outline-light btn-sm dropdown-toggle ms-lg-2" type="button" id="publicThemeBtn" data-bs-toggle="dropdown" aria-expanded="false">
+              <span data-theme-current-label>💻 System</span>
+            </button>
+            <ul class="dropdown-menu dropdown-menu-end shadow-sm" aria-labelledby="publicThemeBtn">
+              <li><button class="dropdown-item theme-option-btn" type="button" data-theme-value="light">☀️ Light Mode</button></li>
+              <li><button class="dropdown-item theme-option-btn" type="button" data-theme-value="dark">🌙 Dark Mode</button></li>
+              <li><button class="dropdown-item theme-option-btn" type="button" data-theme-value="system">💻 System Default</button></li>
+            </ul>
+          </li>
+          {% if current_user.is_authenticated %}
+          <li class="nav-item">
+            <a class="btn btn-light text-primary fw-semibold btn-sm ms-lg-2" href="{{ url_for('dashboard.index') }}">
+              <i class="bi bi-speedometer2 me-1"></i> Open Dashboard
+            </a>
+          </li>
+          {% else %}
+          <li class="nav-item">
+            <a class="btn btn-light text-primary fw-semibold btn-sm ms-lg-2" href="{{ url_for('auth.login') }}">
+              <i class="bi bi-shield-lock me-1"></i> Authorized Staff Login
+            </a>
+          </li>
+          {% endif %}
+        </ul>
+      </div>
+    </div>
+  </nav>
+
+  <main class="flex-grow-1">
+    <div class="container mt-3">
+      {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+          {% for category, message in messages %}
+            <div class="alert alert-{{ category }} alert-dismissible fade show" role="alert">
+              {{ message }}
+              <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+            </div>
+          {% endfor %}
+        {% endif %}
+      {% endwith %}
+    </div>
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="app-footer py-3 mt-auto">
+    <div class="container d-flex flex-column flex-md-row justify-content-between align-items-center gap-2 small text-muted">
+      <div>&copy; {{ SCHOOL_NAME }} &mdash; {{ APP_NAME }}</div>
+      <div>Authorized Staff Only &bull; <a href="{{ url_for('main.privacy_policy') }}" class="text-decoration-none">Privacy &amp; Data Retention</a></div>
+    </div>
+  </footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

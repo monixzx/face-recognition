@@ -1,0 +1,182 @@
+{% extends "layouts/staff_base.html" %}
+{% block title %}Live Attendance{% endblock %}
+{% block page_title %}Automatic &amp; Manual Attendance{% endblock %}
+
+{% block content %}
+<div class="card-clean p-3 p-lg-4 mb-4">
+  <div class="row g-3 align-items-end">
+    <div class="col-md-3">
+      <label class="form-label small fw-semibold" for="attClassSelect">Class</label>
+      <select class="form-select" id="attClassSelect">
+        {% for cls in classes %}
+          <option value="{{ cls.id }}" {% if selected_class_id == cls.id %}selected{% endif %}>{{ cls.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-3">
+      <label class="form-label small fw-semibold" for="attSectionSelect">Section</label>
+      <select class="form-select" id="attSectionSelect">
+        {% for sec in sections %}
+          <option value="{{ sec.id }}" data-class-id="{{ sec.class_id }}" {% if selected_section_id == sec.id %}selected{% endif %}>Section {{ sec.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold" for="attDateInput">Date</label>
+      <input type="date" class="form-control" id="attDateInput" value="{{ today_str }}">
+    </div>
+    <div class="col-md-4 d-flex flex-wrap justify-content-md-end align-items-center gap-2">
+      <span class="badge bg-success" id="sessionStatusBadge">Session Open</span>
+      <span class="small text-muted">Late after <strong id="lateCutoffLabel">09:15</strong></span>
+      <form method="post" action="{{ url_for('attendance.close_session') }}" class="m-0" onsubmit="return confirm('Close this attendance session? All remaining unmarked active students will be marked Absent.');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="class_id" id="closeClassId" value="{{ selected_class_id or '' }}">
+        <input type="hidden" name="section_id" id="closeSectionId" value="{{ selected_section_id or '' }}">
+        <input type="hidden" name="date" id="closeDateValue" value="{{ today_str }}">
+        <button type="submit" id="closeSessionBtn" class="btn btn-outline-danger btn-sm">
+          <i class="bi bi-lock-fill me-1"></i> Close Session
+        </button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div class="row g-4">
+  <!-- Webcam Live Recognition Panel -->
+  <div class="col-lg-5">
+    <div class="card-clean p-3 p-lg-4 h-100">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div class="d-flex align-items-center gap-2">
+          <h2 class="h6 fw-bold mb-0"><i class="bi bi-camera-video-fill text-primary me-1"></i> Live Face Recognition</h2>
+          <span class="badge badge-soft-secondary d-none" id="detectedFacesBadge">0 faces</span>
+        </div>
+        <div class="d-flex align-items-center gap-3">
+          <div class="form-check form-switch m-0" title="Detect and mark multiple students in the same camera frame">
+            <input class="form-check-input" type="checkbox" id="multiFaceSwitch" checked>
+            <label class="form-check-label small fw-semibold" for="multiFaceSwitch">Multi-Face</label>
+          </div>
+          <div class="form-check form-switch m-0">
+            <input class="form-check-input" type="checkbox" id="autoScanSwitch" checked>
+            <label class="form-check-label small" for="autoScanSwitch">Auto-Scan</label>
+          </div>
+        </div>
+      </div>
+
+      <div id="recognitionFeedback" class="alert alert-info mb-3 small">
+        Select Class &amp; Section, then start the webcam to recognize students automatically.
+      </div>
+
+      <div class="webcam-stage mb-3">
+        <video id="liveVideo" playsinline muted></video>
+        <canvas id="liveOverlay" class="overlay-canvas"></canvas>
+        <div id="liveCamPlaceholder" class="text-center text-white-50 p-4 position-relative" style="z-index: 2;">
+          <i class="bi bi-webcam fs-1 d-block mb-2"></i>
+          <div>Camera stopped. Click <strong>Start Camera</strong> to begin.</div>
+        </div>
+      </div>
+
+      <div class="d-flex flex-wrap gap-2 mb-3">
+        <button type="button" id="startAttendanceCamBtn" class="btn btn-primary">
+          <i class="bi bi-play-fill me-1"></i> Start Camera
+        </button>
+        <button type="button" id="stopAttendanceCamBtn" class="btn btn-outline-secondary" disabled>
+          <i class="bi bi-stop-fill me-1"></i> Stop
+        </button>
+        <button type="button" id="scanOnceBtn" class="btn btn-outline-primary ms-auto" disabled>
+          <i class="bi bi-upc-scan me-1"></i> Scan Frame
+        </button>
+      </div>
+
+      <div id="pendingVerifyPanel" class="border border-warning rounded p-3 bg-warning-subtle mb-3 d-none">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <span class="small fw-bold text-dark">
+            <i class="bi bi-exclamation-triangle-fill text-warning me-1"></i> Needs Manual Verification
+          </span>
+          <button type="button" id="clearPendingVerifyBtn" class="btn btn-sm btn-link text-decoration-none p-0 text-dark">Clear</button>
+        </div>
+        <div id="pendingVerifyList" class="d-flex flex-column gap-2"></div>
+      </div>
+
+      <div class="border-top pt-3">
+        <label class="form-label small fw-semibold text-muted" for="liveFallbackUpload">
+          Snapshot Recognition Fallback (Upload single or group photo if testing without webcam)
+        </label>
+        <input type="file" id="liveFallbackUpload" class="form-control form-control-sm" accept="image/png,image/jpeg,image/webp">
+        <div class="form-text mt-2">
+          Auto threshold: {{ (auto_threshold * 100)|round|int }}% &bull; Manual review: {{ (review_threshold * 100)|round|int }}%+.
+          Multi-Face mode scans and marks multiple students in one frame. Students are never auto-marked Absent until the session is closed.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Class Roster & Manual Roll-Call Table -->
+  <div class="col-lg-7">
+    <div class="card-clean p-3 p-lg-4 h-100">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <h2 class="h6 fw-bold mb-0">Class Roster &amp; Manual Attendance / Corrections</h2>
+        <span class="small text-muted">P = Present &bull; L = Late &bull; A = Absent</span>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+          <thead class="table-light">
+            <tr>
+              <th>Roll</th>
+              <th>Student ID</th>
+              <th>Student</th>
+              <th>Status</th>
+              <th>Check-in</th>
+              <th class="text-end">Manual Mark</th>
+            </tr>
+          </thead>
+          <tbody id="attendanceRosterBody">
+            <tr>
+              <td colspan="6" class="text-center text-muted py-4">Loading roster...</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Manual Verification Modal for Uncertain Recognition -->
+<div class="modal fade" id="manualVerifyModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header bg-warning-subtle">
+        <h5 class="modal-title fw-bold"><i class="bi bi-exclamation-triangle-fill text-warning me-2"></i>Verify Uncertain Recognition</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <p class="small text-muted">
+          Recognition confidence is below the automatic threshold. Please visually confirm the student's identity before recording attendance:
+        </p>
+        <div class="border rounded p-3 bg-light mb-3">
+          <div><strong>Student Name:</strong> <span id="verifyStudentName"></span></div>
+          <div><strong>Student ID:</strong> <code id="verifyStudentId"></code></div>
+          <div><strong>Match Confidence:</strong> <span id="verifyConfidence" class="badge bg-warning text-dark"></span></div>
+        </div>
+        <div class="d-flex gap-3">
+          <div class="form-check">
+            <input class="form-check-input" type="radio" name="verifyStatusRadio" id="verifyPresent" value="Present" checked>
+            <label class="form-check-label" for="verifyPresent">Mark Present</label>
+          </div>
+          <div class="form-check">
+            <input class="form-check-input" type="radio" name="verifyStatusRadio" id="verifyLate" value="Late">
+            <label class="form-check-label" for="verifyLate">Mark Late</label>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Reject</button>
+        <button type="button" class="btn btn-primary" id="confirmVerifyBtn">Confirm &amp; Mark Attendance</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/live_attendance.js') }}"></script>
+{% endblock %}

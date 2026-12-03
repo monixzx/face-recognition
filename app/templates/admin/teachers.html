@@ -1,0 +1,157 @@
+{% extends "layouts/staff_base.html" %}
+{% block title %}Teachers Management{% endblock %}
+{% block page_title %}Manage Teacher Accounts{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+  <div class="col-lg-4">
+    <div class="card-clean p-3 p-lg-4">
+      <h2 class="h6 fw-bold mb-3"><i class="bi bi-person-plus-fill text-primary me-1"></i> Add Teacher Account</h2>
+      <form method="post" action="{{ url_for('admin.teachers') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="mb-2">
+          <label class="form-label small fw-semibold">Employee ID *</label>
+          <input type="text" name="employee_id" class="form-control form-control-sm" placeholder="TCH-003" required>
+        </div>
+        <div class="mb-2">
+          <label class="form-label small fw-semibold">Full Name *</label>
+          <input type="text" name="full_name" class="form-control form-control-sm" required>
+        </div>
+        <div class="mb-2">
+          <label class="form-label small fw-semibold">Username *</label>
+          <input type="text" name="username" class="form-control form-control-sm" required>
+        </div>
+        <div class="mb-2">
+          <label class="form-label small fw-semibold">Email *</label>
+          <input type="email" name="email" class="form-control form-control-sm" required>
+        </div>
+        <div class="row g-2 mb-2">
+          <div class="col-6">
+            <label class="form-label small fw-semibold">Phone</label>
+            <input type="text" name="phone" class="form-control form-control-sm">
+          </div>
+          <div class="col-6">
+            <label class="form-label small fw-semibold">Department</label>
+            <input type="text" name="department" class="form-control form-control-sm">
+          </div>
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Temporary Password * (min 8 chars)</label>
+          <input type="password" name="password" class="form-control form-control-sm" minlength="8" required>
+        </div>
+        <div class="form-check mb-3">
+          <input class="form-check-input" type="checkbox" id="canRegCreate" name="can_register_students">
+          <label class="form-check-label small" for="canRegCreate">
+            Authorize to register/edit students
+          </label>
+        </div>
+        <button type="submit" class="btn btn-primary w-100 btn-sm fw-semibold">Create Teacher Account</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="col-lg-8">
+    <div class="card-clean p-3 p-lg-4">
+      <h2 class="h6 fw-bold mb-3">Registered Teachers</h2>
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+          <thead class="table-light">
+            <tr>
+              <th>Emp. ID</th>
+              <th>Name &amp; Username</th>
+              <th>Department</th>
+              <th>Student Reg. Auth</th>
+              <th>Status</th>
+              <th class="text-end">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for t in teachers %}
+            <tr>
+              <td><code>{{ t.employee_id }}</code></td>
+              <td>
+                <div class="fw-semibold">{{ t.full_name }}</div>
+                <small class="text-muted">@{{ t.username }} &bull; {{ t.email }}</small>
+              </td>
+              <td class="small">{{ t.department or '-' }}</td>
+              <td>
+                {% if t.can_register_students %}
+                  <span class="badge badge-soft-primary">Authorized</span>
+                {% else %}
+                  <span class="badge badge-soft-secondary">Attendance Only</span>
+                {% endif %}
+              </td>
+              <td>
+                {% if t.is_active %}
+                  <span class="badge badge-soft-success">Active</span>
+                {% else %}
+                  <span class="badge badge-soft-danger">Deactivated</span>
+                {% endif %}
+              </td>
+              <td class="text-end">
+                <button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#editTeacherModal{{ t.id }}">
+                  <i class="bi bi-pencil"></i>
+                </button>
+                <form method="post" action="{{ url_for('admin.toggle_teacher_status', teacher_id=t.id) }}" class="d-inline">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button type="submit" class="btn btn-sm {% if t.is_active %}btn-outline-danger{% else %}btn-outline-success{% endif %}">
+                    {{ 'Deactivate' if t.is_active else 'Activate' }}
+                  </button>
+                </form>
+              </td>
+            </tr>
+
+            <!-- Edit Teacher Modal -->
+            <div class="modal fade" id="editTeacherModal{{ t.id }}" tabindex="-1" aria-hidden="true">
+              <div class="modal-dialog">
+                <div class="modal-content">
+                  <form method="post" action="{{ url_for('admin.edit_teacher', teacher_id=t.id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <div class="modal-header">
+                      <h5 class="modal-title fw-bold">Edit {{ t.full_name }}</h5>
+                      <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    </div>
+                    <div class="modal-body">
+                      <div class="mb-2">
+                        <label class="form-label small fw-semibold">Full Name</label>
+                        <input type="text" name="full_name" value="{{ t.full_name }}" class="form-control form-control-sm" required>
+                      </div>
+                      <div class="mb-2">
+                        <label class="form-label small fw-semibold">Email</label>
+                        <input type="email" name="email" value="{{ t.email }}" class="form-control form-control-sm" required>
+                      </div>
+                      <div class="row g-2 mb-2">
+                        <div class="col-6">
+                          <label class="form-label small fw-semibold">Phone</label>
+                          <input type="text" name="phone" value="{{ t.phone or '' }}" class="form-control form-control-sm">
+                        </div>
+                        <div class="col-6">
+                          <label class="form-label small fw-semibold">Department</label>
+                          <input type="text" name="department" value="{{ t.department or '' }}" class="form-control form-control-sm">
+                        </div>
+                      </div>
+                      <div class="mb-2">
+                        <label class="form-label small fw-semibold">Reset Password (optional)</label>
+                        <input type="password" name="new_password" class="form-control form-control-sm" minlength="8" placeholder="Leave blank to keep unchanged">
+                      </div>
+                      <div class="form-check mt-3">
+                        <input class="form-check-input" type="checkbox" id="authReg{{ t.id }}" name="can_register_students" {% if t.can_register_students %}checked{% endif %}>
+                        <label class="form-check-label small" for="authReg{{ t.id }}">Authorize student registration</label>
+                      </div>
+                    </div>
+                    <div class="modal-footer">
+                      <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                      <button type="submit" class="btn btn-primary btn-sm">Save Updates</button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+            </div>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

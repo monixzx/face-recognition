@@ -1,0 +1,516 @@
+{% extends "layouts/staff_base.html" %}
+{% block title %}{{ student.full_name }} &mdash; Student Profile{% endblock %}
+{% block page_title %}Student Profile &amp; Attendance Calendar{% endblock %}
+
+{% block content %}
+<!-- Header Breadcrumb & Quick Actions -->
+<div class="card-clean p-3 p-lg-4 mb-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+    <div class="d-flex align-items-center gap-3">
+      {% if student.photo_filename %}
+        <img src="{{ url_for('students.photo', student_pk=student.id) }}" alt="{{ student.full_name }}" class="rounded-circle border" width="68" height="68" style="object-fit: cover;">
+      {% else %}
+        <div class="d-inline-flex align-items-center justify-content-center rounded-circle bg-primary-subtle text-primary fw-bold fs-3" style="width: 68px; height: 68px;">
+          {{ student.full_name[0]|upper }}
+        </div>
+      {% endif %}
+      <div>
+        <div class="small text-muted">{{ SCHOOL_NAME }} &bull; {{ student.academic_session.name if student.academic_session else '' }}</div>
+        <h2 class="h4 fw-bold mb-1">{{ student.full_name }}</h2>
+        <div class="d-flex flex-wrap align-items-center gap-2 small">
+          <code>{{ student.student_id }}</code>
+          <span class="badge badge-soft-primary">{{ student.school_class.name }} &ndash; Section {{ student.section.name }}</span>
+          <span class="badge badge-soft-secondary">Roll #{{ student.roll_number }}</span>
+          {% if student.alternative_attendance_only %}
+            <span class="badge badge-soft-secondary">Manual Alternative Only</span>
+          {% elif student.has_face_registered %}
+            <span class="badge badge-soft-success"><i class="bi bi-shield-check me-1"></i>Face Registered</span>
+          {% elif student.biometric_consent %}
+            <span class="badge badge-soft-warning">Consent OK &bull; Face Pending</span>
+          {% else %}
+            <span class="badge badge-soft-danger">No Biometric Consent</span>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+
+    <div class="d-flex flex-wrap gap-2">
+      <a href="{{ url_for('students.index', class_id=student.class_id) }}" class="btn btn-outline-secondary btn-sm">
+        <i class="bi bi-arrow-left me-1"></i> Students Directory
+      </a>
+      <a href="{{ url_for('attendance.reports', student_id=student.student_id) }}" class="btn btn-outline-primary btn-sm">
+        <i class="bi bi-file-earmark-spreadsheet me-1"></i> Reports
+      </a>
+      {% if current_user.role == 'admin' or current_user.can_register_students %}
+      <a href="{{ url_for('students.edit', student_pk=student.id) }}" class="btn btn-outline-secondary btn-sm">
+        <i class="bi bi-pencil me-1"></i> Edit Student
+      </a>
+      {% endif %}
+      {% if student.biometric_consent and not student.alternative_attendance_only and (not student.has_face_registered or current_user.role == 'admin') %}
+      <a href="{{ url_for('face.register_face', student_pk=student.id) }}" class="btn btn-primary btn-sm">
+        <i class="bi bi-person-bounding-box me-1"></i> Face Registration
+      </a>
+      {% endif %}
+      <button type="button" class="btn btn-success btn-sm open-correction-btn"
+              data-date="{{ today_iso }}"
+              data-status="Present"
+              data-checkin=""
+              data-remarks="">
+        <i class="bi bi-pencil-square me-1"></i> Mark / Correct Attendance
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- Overall Attendance Summary KPIs -->
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-3 col-xl-2">
+    <div class="kpi-card h-100">
+      <div class="text-muted small fw-semibold">Recorded Days</div>
+      <div class="h3 fw-bold mb-0 mt-1">{{ profile.overall.total }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3 col-xl-2">
+    <div class="kpi-card h-100">
+      <div class="text-muted small fw-semibold">Present Days</div>
+      <div class="h3 fw-bold text-success mb-0 mt-1">{{ profile.overall.present }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3 col-xl-2">
+    <div class="kpi-card h-100">
+      <div class="text-muted small fw-semibold">Late Days</div>
+      <div class="h3 fw-bold text-warning mb-0 mt-1">{{ profile.overall.late }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3 col-xl-2">
+    <div class="kpi-card h-100">
+      <div class="text-muted small fw-semibold">Absent Days</div>
+      <div class="h3 fw-bold text-danger mb-0 mt-1">{{ profile.overall.absent }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3 col-xl-2">
+    <div class="kpi-card h-100">
+      <div class="text-muted small fw-semibold">Excused Days</div>
+      <div class="h3 fw-bold text-info mb-0 mt-1">{{ profile.overall.excused }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3 col-xl-2">
+    <div class="kpi-card h-100">
+      <div class="text-muted small fw-semibold">Attendance %</div>
+      <div class="h3 fw-bold text-primary mb-0 mt-1">{{ profile.overall.attendance_pct }}%</div>
+    </div>
+  </div>
+</div>
+
+<!-- Personal Information + Monthly Calendar + Day Details -->
+<div class="row g-4 mb-4">
+  <div class="col-lg-4">
+    <div class="card-clean p-3 p-lg-4 h-100">
+      <h3 class="h6 fw-bold mb-3"><i class="bi bi-person-lines-fill text-primary me-1"></i> Personal &amp; Registration Information</h3>
+      <dl class="row small mb-0 gy-2">
+        <dt class="col-5 text-muted">Full Name</dt>
+        <dd class="col-7 fw-semibold">{{ student.full_name }}</dd>
+
+        <dt class="col-5 text-muted">Student ID</dt>
+        <dd class="col-7"><code>{{ student.student_id }}</code></dd>
+
+        <dt class="col-5 text-muted">Class &amp; Section</dt>
+        <dd class="col-7">{{ student.school_class.name }} &ndash; Section {{ student.section.name }}</dd>
+
+        <dt class="col-5 text-muted">Roll Number</dt>
+        <dd class="col-7">{{ student.roll_number }}</dd>
+
+        <dt class="col-5 text-muted">Academic Session</dt>
+        <dd class="col-7">{{ student.academic_session.name if student.academic_session else '-' }}</dd>
+
+        <dt class="col-5 text-muted">Gender</dt>
+        <dd class="col-7">{{ student.gender or 'Not specified' }}</dd>
+
+        <dt class="col-5 text-muted">Gmail</dt>
+        <dd class="col-7">{{ student.gmail or 'Not provided' }}</dd>
+
+        <dt class="col-5 text-muted">Phone</dt>
+        <dd class="col-7">{{ student.phone or 'Not provided' }}</dd>
+
+        <dt class="col-5 text-muted">Registered Date</dt>
+        <dd class="col-7">{{ student.registration_date.strftime('%Y-%m-%d') }}</dd>
+
+        <dt class="col-5 text-muted">Consent / Guardian Auth</dt>
+        <dd class="col-7">
+          {% if student.biometric_consent %}
+            Verified ({{ student.consent_obtained_by or 'Staff' }})
+            {% if student.consent_recorded_at %}
+              <div class="text-muted">{{ student.consent_recorded_at.strftime('%Y-%m-%d') }}</div>
+            {% endif %}
+          {% else %}
+            Not recorded
+          {% endif %}
+        </dd>
+      </dl>
+
+      <hr class="my-3">
+      <h4 class="h6 fw-bold mb-2"><i class="bi bi-calendar-event text-primary me-1"></i> Selected Date Details</h4>
+      <div id="selectedDayDetailBox" class="surface-subtle rounded p-3 small">
+        <div class="text-muted">Click any date on the calendar to inspect or edit that day's attendance record.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Monthly Calendar -->
+  <div class="col-lg-8">
+    <div class="card-clean p-3 p-lg-4 h-100">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div>
+          <h3 class="h6 fw-bold mb-0"><i class="bi bi-calendar3 text-primary me-1"></i> Monthly Attendance Calendar</h3>
+          <div class="small text-muted" id="calMonthSummaryText">
+            {{ profile.calendar.month_name }} &bull;
+            Present: {{ profile.calendar.summary.present }},
+            Late: {{ profile.calendar.summary.late }},
+            Absent: {{ profile.calendar.summary.absent }},
+            Excused: {{ profile.calendar.summary.excused }}
+            ({{ profile.calendar.summary.attendance_pct }}%)
+          </div>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+          <button type="button" class="btn btn-outline-secondary btn-sm" id="calPrevBtn" title="Previous Month">
+            <i class="bi bi-chevron-left"></i>
+          </button>
+          <select id="calMonthSelect" class="form-select form-select-sm" style="width: auto;">
+            {% for m_idx, m_name in [(1,'Jan'),(2,'Feb'),(3,'Mar'),(4,'Apr'),(5,'May'),(6,'Jun'),(7,'Jul'),(8,'Aug'),(9,'Sep'),(10,'Oct'),(11,'Nov'),(12,'Dec')] %}
+              <option value="{{ m_idx }}" {% if profile.calendar.month == m_idx %}selected{% endif %}>{{ m_name }}</option>
+            {% endfor %}
+          </select>
+          <input type="number" id="calYearInput" class="form-control form-control-sm" value="{{ profile.calendar.year }}" min="2020" max="2040" style="width: 82px;">
+          <button type="button" class="btn btn-outline-secondary btn-sm" id="calNextBtn" title="Next Month">
+            <i class="bi bi-chevron-right"></i>
+          </button>
+        </div>
+      </div>
+
+      <div class="d-flex flex-wrap gap-2 small mb-3">
+        <span class="badge badge-soft-success">Present</span>
+        <span class="badge badge-soft-warning">Late</span>
+        <span class="badge badge-soft-danger">Absent</span>
+        <span class="badge badge-soft-primary">Excused</span>
+        <span class="badge badge-soft-secondary">No Record</span>
+      </div>
+
+      <div class="table-responsive">
+        <table class="table table-bordered text-center align-middle mb-0 attendance-calendar-table">
+          <thead class="table-light">
+            <tr>
+              <th>Sun</th><th>Mon</th><th>Tue</th><th>Wed</th><th>Thu</th><th>Fri</th><th>Sat</th>
+            </tr>
+          </thead>
+          <tbody id="studentCalendarBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Chronological Attendance History & Audit Log -->
+<div class="row g-4">
+  <div class="col-lg-8">
+    <div class="card-clean p-3 p-lg-4 h-100">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <h3 class="h6 fw-bold mb-0">Chronological Attendance History</h3>
+        <span class="small text-muted">{{ profile.history_pagination.total }} total record(s)</span>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+          <thead class="table-light">
+            <tr>
+              <th>Date</th>
+              <th>Class / Section</th>
+              <th>Status</th>
+              <th>Check-in</th>
+              <th>Verification</th>
+              <th>Remarks</th>
+              <th class="text-end">Correct</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in profile.history %}
+            <tr>
+              <td class="text-nowrap fw-semibold">{{ row.date }}</td>
+              <td class="small">{{ row.class_name }} &ndash; {{ row.section_name }}</td>
+              <td>
+                {% if row.status == 'Present' %}
+                  <span class="badge badge-soft-success">Present</span>
+                {% elif row.status == 'Late' %}
+                  <span class="badge badge-soft-warning">Late</span>
+                {% elif row.status == 'Excused' %}
+                  <span class="badge badge-soft-primary">Excused</span>
+                {% else %}
+                  <span class="badge badge-soft-danger">Absent</span>
+                {% endif %}
+              </td>
+              <td class="text-nowrap">{{ row.check_in_time }}</td>
+              <td><span class="badge badge-soft-secondary">{{ row.verification_label }}</span></td>
+              <td class="small text-muted">{{ row.remarks }}</td>
+              <td class="text-end">
+                <button type="button" class="btn btn-outline-primary btn-sm open-correction-btn"
+                        data-date="{{ row.date }}"
+                        data-status="{{ row.status }}"
+                        data-checkin="{{ '' if row.check_in_time == '-' else row.check_in_time }}"
+                        data-remarks="{{ '' if row.remarks == '-' else row.remarks }}">
+                  <i class="bi bi-pencil-square"></i> Edit
+                </button>
+              </td>
+            </tr>
+            {% else %}
+            <tr>
+              <td colspan="7" class="text-center text-muted py-4">No historical attendance records yet.</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if profile.history_pagination.pages > 1 %}
+      <nav class="mt-3">
+        <ul class="pagination pagination-sm justify-content-end mb-0">
+          {% if profile.history_pagination.has_prev %}
+            <li class="page-item"><a class="page-link" href="{{ url_for('students.profile', student_pk=student.id, year=profile.calendar.year, month=profile.calendar.month, page=profile.history_pagination.page - 1) }}">Prev</a></li>
+          {% endif %}
+          <li class="page-item disabled"><span class="page-link">Page {{ profile.history_pagination.page }} / {{ profile.history_pagination.pages }}</span></li>
+          {% if profile.history_pagination.has_next %}
+            <li class="page-item"><a class="page-link" href="{{ url_for('students.profile', student_pk=student.id, year=profile.calendar.year, month=profile.calendar.month, page=profile.history_pagination.page + 1) }}">Next</a></li>
+          {% endif %}
+        </ul>
+      </nav>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="col-lg-4">
+    <div class="card-clean p-3 p-lg-4 h-100">
+      <h3 class="h6 fw-bold mb-3"><i class="bi bi-journal-text text-primary me-1"></i> Manual Correction Audit Trail</h3>
+      <div class="d-flex flex-column gap-2">
+        {% for log in profile.correction_logs %}
+        <div class="surface-subtle rounded p-2 small">
+          <div class="d-flex justify-content-between">
+            <span class="badge badge-soft-primary">{{ log.action }}</span>
+            <span class="text-muted">{{ log.created_at.strftime('%Y-%m-%d %H:%M') }}</span>
+          </div>
+          <div class="fw-semibold mt-1">{{ log.actor_username }} ({{ log.actor_role|title }})</div>
+          <div class="text-muted">{{ log.details }}</div>
+        </div>
+        {% else %}
+        <div class="text-muted small py-3 text-center">No manual attendance corrections recorded for this student.</div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Teacher-Controlled Attendance Correction Modal -->
+<div class="modal fade" id="attendanceCorrectionModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <form id="attendanceCorrectionForm">
+        <div class="modal-header">
+          <h5 class="modal-title fw-bold"><i class="bi bi-pencil-square text-primary me-1"></i> Correct Student Attendance</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <div id="corrAlertBox" class="alert d-none small mb-3"></div>
+          <div class="surface-subtle rounded p-2 mb-3 small">
+            <strong>{{ student.full_name }}</strong> (<code>{{ student.student_id }}</code>) &bull;
+            {{ student.school_class.name }} - Sec {{ student.section.name }}
+          </div>
+          <div class="row g-2 mb-3">
+            <div class="col-6">
+              <label class="form-label small fw-semibold" for="corrDateInput">Attendance Date *</label>
+              <input type="date" id="corrDateInput" class="form-control form-control-sm" required>
+            </div>
+            <div class="col-6">
+              <label class="form-label small fw-semibold" for="corrStatusSelect">Updated Status *</label>
+              <select id="corrStatusSelect" class="form-select form-select-sm" required>
+                <option value="Present">Present</option>
+                <option value="Late">Late</option>
+                <option value="Absent">Absent</option>
+                <option value="Excused">Excused</option>
+              </select>
+            </div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold" for="corrCheckInTime">Check-in Time (optional for Present/Late)</label>
+            <input type="time" step="1" id="corrCheckInTime" class="form-control form-control-sm">
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold" for="corrReasonInput">Reason for Correction *</label>
+            <textarea id="corrReasonInput" rows="2" class="form-control form-control-sm" placeholder="e.g., Facial recognition missed student due to lighting; verified present in class." required></textarea>
+          </div>
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" id="corrConfirmCheck" required>
+            <label class="form-check-label small" for="corrConfirmCheck">
+              I confirm this attendance update is accurate and should be logged in the audit trail.
+            </label>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm fw-semibold" id="corrSaveBtn">Save &amp; Log Correction</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<div id="studentProfileConfig" class="d-none"
+     data-student-pk="{{ student.id }}"
+     data-today-iso="{{ today_iso }}"
+     data-calendar="{{ profile.calendar | tojson | forceescape }}"></div>
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  const cfgEl = document.getElementById('studentProfileConfig');
+  const studentPk = cfgEl ? Number(cfgEl.dataset.studentPk) : 0;
+  const todayIso = cfgEl ? (cfgEl.dataset.todayIso || '') : '';
+  let calData = cfgEl ? JSON.parse(cfgEl.dataset.calendar || '{}') : {};
+  const calBody = document.getElementById('studentCalendarBody');
+  const summaryEl = document.getElementById('calMonthSummaryText');
+  const monthSelect = document.getElementById('calMonthSelect');
+  const yearInput = document.getElementById('calYearInput');
+  const prevBtn = document.getElementById('calPrevBtn');
+  const nextBtn = document.getElementById('calNextBtn');
+  const dayBox = document.getElementById('selectedDayDetailBox');
+
+  const corrModalEl = document.getElementById('attendanceCorrectionModal');
+  const corrModal = corrModalEl ? new bootstrap.Modal(corrModalEl) : null;
+  const corrForm = document.getElementById('attendanceCorrectionForm');
+  const corrDate = document.getElementById('corrDateInput');
+  const corrStatus = document.getElementById('corrStatusSelect');
+  const corrCheckIn = document.getElementById('corrCheckInTime');
+  const corrReason = document.getElementById('corrReasonInput');
+  const corrConfirm = document.getElementById('corrConfirmCheck');
+  const corrAlert = document.getElementById('corrAlertBox');
+
+  function openCorrectionModal(dateVal, statusVal, checkInVal, remarksVal) {
+    if (!corrModal) return;
+    corrDate.value = dateVal || todayIso;
+    corrStatus.value = ['Present', 'Late', 'Absent', 'Excused'].includes(statusVal) ? statusVal : 'Present';
+    corrCheckIn.value = checkInVal && checkInVal !== '-' ? checkInVal : '';
+    corrReason.value = remarksVal && remarksVal !== '-' ? remarksVal : '';
+    corrConfirm.checked = false;
+    corrAlert.className = 'alert d-none small mb-3';
+    corrModal.show();
+  }
+
+  document.querySelectorAll('.open-correction-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      openCorrectionModal(btn.dataset.date, btn.dataset.status, btn.dataset.checkin, btn.dataset.remarks);
+    });
+  });
+
+  function badgeClass(status) {
+    if (status === 'Present') return 'badge-soft-success';
+    if (status === 'Late') return 'badge-soft-warning';
+    if (status === 'Absent') return 'badge-soft-danger';
+    if (status === 'Excused') return 'badge-soft-primary';
+    return 'badge-soft-secondary';
+  }
+
+  function showDayDetail(cell) {
+    if (!dayBox || !cell) return;
+    const statusText = cell.status || 'No Record';
+    dayBox.innerHTML = `
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <strong>${SRRL.escapeHtml(cell.date)}</strong>
+        <span class="badge ${badgeClass(cell.status)}">${SRRL.escapeHtml(statusText)}</span>
+      </div>
+      <div><strong>Check-in:</strong> ${SRRL.escapeHtml(cell.check_in_time)}</div>
+      <div><strong>Method:</strong> ${SRRL.escapeHtml(cell.verification_label)}</div>
+      <div><strong>Marked By:</strong> ${SRRL.escapeHtml(cell.marked_by)}</div>
+      <div class="mb-2"><strong>Remarks:</strong> ${SRRL.escapeHtml(cell.remarks)}</div>
+      <button type="button" class="btn btn-outline-primary btn-sm w-100" id="dayEditBtn">
+        <i class="bi bi-pencil-square me-1"></i> Edit / Correct This Date
+      </button>`;
+    const dayEditBtn = document.getElementById('dayEditBtn');
+    if (dayEditBtn) {
+      dayEditBtn.addEventListener('click', () => {
+        openCorrectionModal(cell.date, cell.status || 'Present', cell.check_in_time, cell.remarks);
+      });
+    }
+  }
+
+  function renderCalendar(data) {
+    calData = data;
+    monthSelect.value = String(data.month);
+    yearInput.value = String(data.year);
+    summaryEl.textContent = `${data.month_name} • Present: ${data.summary.present}, Late: ${data.summary.late}, Absent: ${data.summary.absent}, Excused: ${data.summary.excused} (${data.summary.attendance_pct}%)`;
+
+    calBody.innerHTML = '';
+    (data.weeks || []).forEach((week) => {
+      const tr = document.createElement('tr');
+      week.forEach((cell) => {
+        const td = document.createElement('td');
+        td.className = `p-2 cal-cell ${cell.in_month ? '' : 'opacity-50'} ${cell.is_today ? 'border-primary border-2' : ''}`;
+        if (cell.in_month) {
+          td.style.cursor = 'pointer';
+          td.setAttribute('role', 'button');
+          td.setAttribute('tabindex', '0');
+          td.addEventListener('click', () => showDayDetail(cell));
+          td.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              showDayDetail(cell);
+            }
+          });
+        }
+        const statusPill = cell.status
+          ? `<div class="mt-1"><span class="badge ${badgeClass(cell.status)}" style="font-size: 0.68rem;">${SRRL.escapeHtml(cell.status)}</span></div>`
+          : (cell.in_month ? '<div class="mt-1 small text-muted">-</div>' : '');
+        td.innerHTML = `<div class="fw-semibold small">${cell.day}</div>${statusPill}`;
+        tr.appendChild(td);
+      });
+      calBody.appendChild(tr);
+    });
+  }
+
+  async function loadMonth(year, month) {
+    const { ok, data } = await SRRL.fetchJson(`/students/${studentPk}/calendar?year=${encodeURIComponent(year)}&month=${encodeURIComponent(month)}`, {
+      method: 'GET',
+    });
+    if (ok && data.ok) {
+      renderCalendar(data);
+    }
+  }
+
+  prevBtn.addEventListener('click', () => loadMonth(calData.prev_year, calData.prev_month));
+  nextBtn.addEventListener('click', () => loadMonth(calData.next_year, calData.next_month));
+  monthSelect.addEventListener('change', () => loadMonth(Number(yearInput.value), Number(monthSelect.value)));
+  yearInput.addEventListener('change', () => loadMonth(Number(yearInput.value), Number(monthSelect.value)));
+
+  if (corrForm) {
+    corrForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!corrConfirm.checked) return;
+      const { ok, data } = await SRRL.fetchJson('/attendance/api/manual', {
+        method: 'POST',
+        body: JSON.stringify({
+          student_pk: studentPk,
+          date: corrDate.value,
+          status: corrStatus.value,
+          check_in_time: corrCheckIn.value || null,
+          remarks: corrReason.value.trim(),
+          verification_method: 'manual_corrected',
+          allow_update: true,
+        }),
+      });
+      if (ok && data.ok) {
+        corrModal.hide();
+        window.location.reload();
+      } else {
+        corrAlert.className = 'alert alert-danger small mb-3';
+        corrAlert.textContent = data.message || 'Failed to update attendance record.';
+      }
+    });
+  }
+
+  renderCalendar(calData);
+});
+</script>
+{% endblock %}

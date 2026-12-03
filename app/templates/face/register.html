@@ -1,0 +1,108 @@
+{% extends "layouts/staff_base.html" %}
+{% block title %}Face Registration{% endblock %}
+{% block page_title %}Encrypted Face Registration{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+  <div class="col-lg-7">
+    <div class="card-clean p-3 p-lg-4">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <h2 class="h6 fw-bold mb-0"><i class="bi bi-camera-fill text-primary me-1"></i> Webcam Face Capture</h2>
+        <span class="badge badge-soft-primary" id="sampleCountBadge">0 / 3 Samples</span>
+      </div>
+
+      <div id="regStatusAlert" class="alert alert-info mb-3">
+        Select a consented student, start the webcam, and capture up to 3 clear frontal samples.
+      </div>
+
+      <div class="webcam-stage mb-3">
+        <video id="regVideo" playsinline muted></video>
+        <canvas id="regOverlay" class="overlay-canvas"></canvas>
+        <div id="regCameraPlaceholder" class="text-center text-white-50 p-4 position-relative" style="z-index: 2;">
+          <i class="bi bi-camera-video-off fs-1 d-block mb-2"></i>
+          <div>Webcam inactive. Click <strong>Start Webcam</strong> below.</div>
+        </div>
+      </div>
+
+      <div class="d-flex flex-wrap gap-2 mb-3">
+        <button type="button" id="startRegCamBtn" class="btn btn-primary">
+          <i class="bi bi-play-fill me-1"></i> Start Webcam
+        </button>
+        <button type="button" id="stopRegCamBtn" class="btn btn-outline-secondary" disabled>
+          <i class="bi bi-stop-fill me-1"></i> Stop
+        </button>
+        <button type="button" id="captureSampleBtn" class="btn btn-success" disabled>
+          <i class="bi bi-camera me-1"></i> Capture Face Sample
+        </button>
+        <button type="button" id="clearSamplesBtn" class="btn btn-outline-danger ms-auto">
+          <i class="bi bi-x-lg me-1"></i> Clear Samples
+        </button>
+      </div>
+
+      <div class="row g-2 mb-3" id="samplesPreviewGrid"></div>
+
+      <div class="border-top pt-3">
+        <label class="form-label small fw-semibold text-muted" for="fallbackImageInput">
+          Optional Camera Fallback (upload a clear front-facing photo sample if webcam is unavailable)
+        </label>
+        <input type="file" id="fallbackImageInput" class="form-control form-control-sm" accept="image/png,image/jpeg,image/webp">
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-5">
+    <div class="card-clean p-3 p-lg-4 mb-4">
+      <h2 class="h6 fw-bold mb-3">1. Select Student &amp; Verify Consent</h2>
+      <div class="mb-3">
+        <label class="form-label fw-semibold" for="faceStudentSelect">Student</label>
+        <select class="form-select" id="faceStudentSelect">
+          <option value="">-- Choose Student --</option>
+          {% for st in students %}
+            {% set can_enroll = (st.biometric_consent and not st.alternative_attendance_only and (not st.has_face_registered or current_user.role == 'admin')) %}
+            <option
+              value="{{ st.id }}"
+              data-name="{{ st.full_name }}"
+              data-code="{{ st.student_id }}"
+              data-class-section="{{ st.school_class.name }} - Section {{ st.section.name }} (Roll {{ st.roll_number }})"
+              data-consent="{{ '1' if st.biometric_consent else '0' }}"
+              data-alt="{{ '1' if st.alternative_attendance_only else '0' }}"
+              data-has-face="{{ '1' if st.has_face_registered else '0' }}"
+              data-eligible="{{ '1' if can_enroll else '0' }}"
+              {% if selected_student and selected_student.id == st.id %}selected{% endif %}>
+              {{ st.student_id }} &mdash; {{ st.full_name }} ({{ st.school_class.name }}-{{ st.section.name }})
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div id="selectedStudentMeta" class="border rounded p-3 bg-light mb-3 small"></div>
+
+      <div class="form-check mb-3">
+        <input class="form-check-input" type="checkbox" id="enrollConsentConfirm">
+        <label class="form-check-label small" for="enrollConsentConfirm">
+          I confirm school authorization and documented student/guardian informed consent have been verified prior to generating the encrypted biometric template.
+        </label>
+      </div>
+
+      <button type="button" id="enrollTemplateBtn" class="btn btn-primary w-100 fw-semibold" disabled>
+        <i class="bi bi-shield-lock-fill me-1"></i> Generate &amp; Save Encrypted Biometric Template
+      </button>
+    </div>
+
+    <div class="card-clean p-3 p-lg-4">
+      <h2 class="h6 fw-bold mb-2"><i class="bi bi-info-circle text-primary me-1"></i> Registration Instructions &amp; Privacy</h2>
+      <ul class="small text-muted mb-0 d-grid gap-2 ps-3">
+        <li>Ensure only <strong>one student</strong> is visible in the camera frame.</li>
+        <li>Look straight at the camera with balanced front lighting (avoid strong backlight).</li>
+        <li>Capture 2&ndash;3 samples with neutral expression for higher recognition accuracy.</li>
+        <li>Only an <strong>encrypted mathematical template</strong> linked to the Student ID is saved; raw webcam frames are discarded immediately.</li>
+        <li>Only Administrators can overwrite or remove an existing face template.</li>
+      </ul>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/face_register.js') }}"></script>
+{% endblock %}

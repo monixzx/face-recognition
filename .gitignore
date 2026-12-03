@@ -1,0 +1,13 @@
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.env
+instance/
+*.db
+*.sqlite
+*.sqlite3
+.pytest_cache/
+app/static/uploads/photos/*
+!app/static/uploads/photos/.gitkeep
+logs/

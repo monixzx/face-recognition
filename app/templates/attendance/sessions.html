@@ -1,0 +1,552 @@
+{% extends "layouts/staff_base.html" %}
+{% block title %}Daily Attendance Sessions{% endblock %}
+{% block page_title %}Daily Attendance Sessions ({{ selected_date }}){% endblock %}
+
+{% block content %}
+<!-- Single-Date Navigator Bar -->
+<div class="card-clean p-3 p-lg-4 mb-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+    <div>
+      <div class="small fw-bold text-primary">{{ SCHOOL_NAME }}</div>
+      <h2 class="h5 fw-bold mb-0"><i class="bi bi-calendar-day me-1"></i> Daily Attendance View &mdash; {{ selected_date }}</h2>
+      <div class="small text-muted">Showing attendance sessions and student records for one selected date at a time.</div>
+    </div>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <a href="{{ url_for('attendance.sessions', academic_session_id=filters.academic_session_id, class_id=filters.class_id, section_id=filters.section_id, date=prev_date, status=filters.status) }}" class="btn btn-outline-secondary btn-sm">
+        <i class="bi bi-chevron-left"></i> Prev Day
+      </a>
+      <a href="{{ url_for('attendance.sessions', academic_session_id=filters.academic_session_id, class_id=filters.class_id, section_id=filters.section_id, date=today_iso, status=filters.status) }}" class="btn btn-outline-primary btn-sm">
+        Today
+      </a>
+      <a href="{{ url_for('attendance.sessions', academic_session_id=filters.academic_session_id, class_id=filters.class_id, section_id=filters.section_id, date=next_date, status=filters.status) }}" class="btn btn-outline-secondary btn-sm">
+        Next Day <i class="bi bi-chevron-right"></i>
+      </a>
+    </div>
+  </div>
+
+  <form method="get" class="row g-2 align-items-end">
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold" for="sesFilterDate">Selected Date</label>
+      <input type="date" name="date" id="sesFilterDate" value="{{ selected_date }}" class="form-control form-control-sm">
+    </div>
+    <div class="col-md-3">
+      <label class="form-label small fw-semibold" for="sesFilterAcademic">Academic Session</label>
+      <select name="academic_session_id" id="sesFilterAcademic" class="form-select form-select-sm">
+        <option value="">All Academic Sessions</option>
+        {% for sess in academic_sessions %}
+          <option value="{{ sess.id }}" {% if filters.academic_session_id == sess.id %}selected{% endif %}>{{ sess.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold" for="sesFilterClass">Class</label>
+      <select name="class_id" id="sesFilterClass" class="form-select form-select-sm">
+        <option value="">All Classes</option>
+        {% for cls in classes %}
+          <option value="{{ cls.id }}" {% if filters.class_id == cls.id %}selected{% endif %}>{{ cls.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold" for="sesFilterSection">Section</label>
+      <select name="section_id" id="sesFilterSection" class="form-select form-select-sm">
+        <option value="">All Sections</option>
+        {% for sec in sections %}
+          <option value="{{ sec.id }}" data-class-id="{{ sec.class_id }}" {% if filters.section_id == sec.id %}selected{% endif %}>Section {{ sec.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold" for="sesFilterStatus">Session Status</label>
+      <select name="status" id="sesFilterStatus" class="form-select form-select-sm">
+        <option value="">All</option>
+        <option value="open" {% if filters.status == 'open' %}selected{% endif %}>Open Only</option>
+        <option value="closed" {% if filters.status == 'closed' %}selected{% endif %}>Closed Only</option>
+      </select>
+    </div>
+    <div class="col-md-1">
+      <button type="submit" class="btn btn-primary btn-sm w-100 fw-semibold">Go</button>
+    </div>
+  </form>
+
+  {% if available_dates %}
+  <div class="mt-3 pt-2 border-top d-flex flex-wrap align-items-center gap-2 small">
+    <span class="text-muted fw-semibold">Recent Session Dates:</span>
+    {% for d_str in available_dates[:10] %}
+      <a href="{{ url_for('attendance.sessions', academic_session_id=filters.academic_session_id, class_id=filters.class_id, section_id=filters.section_id, date=d_str, status=filters.status) }}"
+         class="btn btn-xs btn-sm py-0 px-2 {% if d_str == selected_date %}btn-primary{% else %}btn-outline-secondary{% endif %}">
+        {{ d_str }}
+      </a>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+
+<!-- Daily Totals KPIs -->
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-4 col-xl-2">
+    <div class="kpi-card h-100">
+      <div class="text-muted small fw-semibold">Daily Students</div>
+      <div class="h3 fw-bold mb-0 mt-1">{{ daily_roster.totals.total }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-4 col-xl-2">
+    <div class="kpi-card h-100">
+      <div class="text-muted small fw-semibold">Present</div>
+      <div class="h3 fw-bold text-success mb-0 mt-1">{{ daily_roster.totals.present }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-4 col-xl-2">
+    <div class="kpi-card h-100">
+      <div class="text-muted small fw-semibold">Late</div>
+      <div class="h3 fw-bold text-warning mb-0 mt-1">{{ daily_roster.totals.late }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-4 col-xl-2">
+    <div class="kpi-card h-100">
+      <div class="text-muted small fw-semibold">Absent</div>
+      <div class="h3 fw-bold text-danger mb-0 mt-1">{{ daily_roster.totals.absent }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-4 col-xl-2">
+    <div class="kpi-card h-100">
+      <div class="text-muted small fw-semibold">Attendance %</div>
+      <div class="h3 fw-bold text-primary mb-0 mt-1">{{ daily_roster.totals.pct }}%</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-4 col-xl-2">
+    <div class="kpi-card h-100">
+      <div class="text-muted small fw-semibold">Sessions ({{ selected_date }})</div>
+      <div class="h5 fw-bold mb-0 mt-1">
+        <span class="text-success">{{ active_sessions|length }} Open</span> /
+        <span class="text-muted">{{ closed_sessions|length }} Closed</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Class/Section Sessions for Selected Date + Open Session Panel -->
+<div class="row g-4 mb-4">
+  <div class="col-lg-4">
+    <div class="card-clean p-3 p-lg-4 h-100">
+      <h3 class="h6 fw-bold mb-3"><i class="bi bi-plus-circle-fill text-primary me-1"></i> Open Session for {{ selected_date }}</h3>
+      <form method="post" action="{{ url_for('attendance.open_session') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="mb-2">
+          <label class="form-label small fw-semibold" for="openClassSelect">Class *</label>
+          <select name="class_id" id="openClassSelect" class="form-select form-select-sm" required>
+            <option value="">Select Class...</option>
+            {% for cls in classes %}
+              <option value="{{ cls.id }}" {% if filters.class_id == cls.id %}selected{% endif %}>{{ cls.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="mb-2">
+          <label class="form-label small fw-semibold" for="openSectionSelect">Section *</label>
+          <select name="section_id" id="openSectionSelect" class="form-select form-select-sm" required>
+            <option value="">Select Section...</option>
+            {% for sec in sections %}
+              <option value="{{ sec.id }}" data-class-id="{{ sec.class_id }}" {% if filters.section_id == sec.id %}selected{% endif %}>Section {{ sec.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="row g-2 mb-3">
+          <div class="col-7">
+            <label class="form-label small fw-semibold" for="openSessionDate">Date *</label>
+            <input type="date" name="date" id="openSessionDate" value="{{ selected_date }}" class="form-control form-control-sm" required>
+          </div>
+          <div class="col-5">
+            <label class="form-label small fw-semibold" for="openCutoff">Late Cutoff *</label>
+            <input type="time" name="late_cutoff_time" id="openCutoff" value="{{ default_cutoff }}" class="form-control form-control-sm" required>
+          </div>
+        </div>
+        <button type="submit" class="btn btn-primary btn-sm w-100 fw-semibold">
+          <i class="bi bi-unlock me-1"></i> Open Attendance Session
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <div class="col-lg-8">
+    <div class="card-clean p-3 p-lg-4 h-100">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <h3 class="h6 fw-bold mb-0">Attendance Sessions on {{ selected_date }}</h3>
+        <span class="badge badge-soft-primary">{{ sessions_list|length }} session(s)</span>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle mb-0">
+          <thead class="table-light">
+            <tr>
+              <th>Session ID</th>
+              <th>Class &amp; Section</th>
+              <th>Status</th>
+              <th>Opened / Closed</th>
+              <th>P / L / A</th>
+              <th>Completion</th>
+              <th class="text-end">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for s in sessions_list %}
+            <tr>
+              <td><code>{{ s.session_code }}</code></td>
+              <td class="fw-semibold">{{ s.class_name }} &ndash; Sec {{ s.section_name }}</td>
+              <td>
+                {% if s.status == 'open' %}
+                  <span class="badge badge-soft-success">Open</span>
+                {% else %}
+                  <span class="badge badge-soft-secondary">Closed</span>
+                {% endif %}
+              </td>
+              <td class="small">
+                <div>Open: {{ s.opened_at }} ({{ s.opened_by_name }})</div>
+                {% if s.status == 'closed' %}
+                  <div class="text-muted">Close: {{ s.closed_at }} ({{ s.closed_by_name }})</div>
+                {% endif %}
+              </td>
+              <td class="small text-nowrap">
+                <span class="text-success fw-bold">{{ s.present_count }}</span> /
+                <span class="text-warning fw-bold">{{ s.late_count }}</span> /
+                <span class="text-danger fw-bold">{{ s.absent_count }}</span>
+              </td>
+              <td><span class="badge badge-soft-primary">{{ s.completion_pct }}%</span></td>
+              <td class="text-end text-nowrap">
+                <div class="btn-group btn-group-sm">
+                  <button type="button" class="btn btn-outline-primary view-session-modal-btn" data-session-id="{{ s.id }}" title="Quick Details">
+                    <i class="bi bi-eye"></i>
+                  </button>
+                  <a href="{{ url_for('attendance.session_detail', session_id=s.id) }}" class="btn btn-outline-secondary">Details</a>
+                  {% if s.status == 'open' %}
+                  <a href="{{ url_for('attendance.live', class_id=s.class_id, section_id=s.section_id, date=s.session_date) }}" class="btn btn-outline-success" title="Live Camera">
+                    <i class="bi bi-camera-video"></i>
+                  </a>
+                  <form method="post" action="{{ url_for('attendance.close_session') }}" class="d-inline" onsubmit="return confirm('Close session {{ s.session_code }}? Unmarked active students will be marked Absent.');">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="class_id" value="{{ s.class_id }}">
+                    <input type="hidden" name="section_id" value="{{ s.section_id }}">
+                    <input type="hidden" name="date" value="{{ s.session_date }}">
+                    <button type="submit" class="btn btn-outline-danger">Close</button>
+                  </form>
+                  {% endif %}
+                </div>
+              </td>
+            </tr>
+            {% else %}
+            <tr>
+              <td colspan="7" class="text-center text-muted py-4">No attendance sessions recorded on {{ selected_date }}.</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Selected Date Student Attendance Roster (Sorted by Roll Number & Name) -->
+<div class="card-clean p-3 p-lg-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+      <h3 class="h6 fw-bold mb-0">Student Attendance Roster &mdash; {{ selected_date }}</h3>
+      <div class="small text-muted">Sorted by Class, Section, Roll Number, and Full Name</div>
+    </div>
+    <form method="get" class="d-flex flex-wrap gap-2 align-items-center">
+      <input type="hidden" name="date" value="{{ selected_date }}">
+      <input type="hidden" name="academic_session_id" value="{{ filters.academic_session_id or '' }}">
+      <input type="hidden" name="class_id" value="{{ filters.class_id or '' }}">
+      <input type="hidden" name="section_id" value="{{ filters.section_id or '' }}">
+      <input type="hidden" name="status" value="{{ filters.status }}">
+      <input type="text" name="q" value="{{ filters.q }}" class="form-control form-control-sm" placeholder="Search ID or Name..." style="width: 190px;">
+      <select name="roster_status" class="form-select form-select-sm" style="width: 140px;">
+        <option value="">All Statuses</option>
+        <option value="Present" {% if filters.roster_status == 'Present' %}selected{% endif %}>Present</option>
+        <option value="Late" {% if filters.roster_status == 'Late' %}selected{% endif %}>Late</option>
+        <option value="Absent" {% if filters.roster_status == 'Absent' %}selected{% endif %}>Absent</option>
+        <option value="Excused" {% if filters.roster_status == 'Excused' %}selected{% endif %}>Excused</option>
+        <option value="Unmarked" {% if filters.roster_status == 'Unmarked' %}selected{% endif %}>Unmarked</option>
+      </select>
+      <button type="submit" class="btn btn-primary btn-sm">Filter</button>
+    </form>
+  </div>
+
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead class="table-light">
+        <tr>
+          <th>Roll</th>
+          <th>Student ID</th>
+          <th>Student Name</th>
+          <th>Class &amp; Section</th>
+          <th>Status</th>
+          <th>Check-in Time</th>
+          <th>Verification</th>
+          <th>Remarks</th>
+          <th class="text-end">Correct</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in daily_roster.roster %}
+        <tr>
+          <td class="fw-semibold">{{ row.roll_number }}</td>
+          <td><code>{{ row.student_id }}</code></td>
+          <td>
+            <a href="{{ url_for('students.profile', student_pk=row.student_pk) }}" class="fw-semibold text-decoration-none">
+              {{ row.full_name }}
+            </a>
+          </td>
+          <td>{{ row.class_name }} &ndash; Sec {{ row.section_name }}</td>
+          <td>
+            {% if row.status == 'Present' %}
+              <span class="badge badge-soft-success">Present</span>
+            {% elif row.status == 'Late' %}
+              <span class="badge badge-soft-warning">Late</span>
+            {% elif row.status == 'Absent' %}
+              <span class="badge badge-soft-danger">Absent</span>
+            {% elif row.status == 'Excused' %}
+              <span class="badge badge-soft-primary">Excused</span>
+            {% else %}
+              <span class="badge badge-soft-secondary">Unmarked</span>
+            {% endif %}
+          </td>
+          <td class="text-nowrap">{{ row.check_in_time }}</td>
+          <td><span class="badge badge-soft-secondary">{{ row.verification_label }}</span></td>
+          <td class="small text-muted">{{ row.remarks }}</td>
+          <td class="text-end">
+            <button type="button" class="btn btn-outline-primary btn-sm open-session-corr-btn"
+                    data-student-pk="{{ row.student_pk }}"
+                    data-student-name="{{ row.full_name }}"
+                    data-student-id="{{ row.student_id }}"
+                    data-status="{{ row.status }}"
+                    data-checkin="{{ '' if row.check_in_time == '-' else row.check_in_time }}"
+                    data-remarks="{{ '' if row.remarks == '-' else row.remarks }}">
+              <i class="bi bi-pencil-square"></i> Edit
+            </button>
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="9" class="text-center text-muted py-4">No students match the current roster filters.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% if daily_roster.pagination.pages > 1 %}
+  <nav class="mt-3">
+    <ul class="pagination pagination-sm justify-content-end mb-0">
+      {% if daily_roster.pagination.has_prev %}
+        <li class="page-item"><a class="page-link" href="{{ url_for('attendance.sessions', page=daily_roster.pagination.page - 1, **filters) }}">Previous</a></li>
+      {% endif %}
+      <li class="page-item disabled"><span class="page-link">Page {{ daily_roster.pagination.page }} of {{ daily_roster.pagination.pages }}</span></li>
+      {% if daily_roster.pagination.has_next %}
+        <li class="page-item"><a class="page-link" href="{{ url_for('attendance.sessions', page=daily_roster.pagination.page + 1, **filters) }}">Next</a></li>
+      {% endif %}
+    </ul>
+  </nav>
+  {% endif %}
+</div>
+
+<!-- Session Details Modal -->
+<div class="modal fade" id="sessionDetailModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title fw-bold" id="sessionModalTitle">Session Details</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" id="sessionModalBody">
+        <div class="text-center py-4 text-muted">Loading session details...</div>
+      </div>
+      <div class="modal-footer">
+        <a href="#" id="sessionModalFullLink" class="btn btn-primary btn-sm">Open Full Details Page</a>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Teacher-Controlled Attendance Correction Modal -->
+<div class="modal fade" id="sessionCorrectionModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <form id="sessionCorrectionForm">
+        <div class="modal-header">
+          <h5 class="modal-title fw-bold"><i class="bi bi-pencil-square text-primary me-1"></i> Correct Daily Attendance</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <div id="sesCorrAlert" class="alert d-none small mb-3"></div>
+          <div class="surface-subtle rounded p-2 mb-3 small" id="sesCorrStudentInfo"></div>
+          <input type="hidden" id="sesCorrStudentPk">
+          <div class="row g-2 mb-3">
+            <div class="col-6">
+              <label class="form-label small fw-semibold" for="sesCorrDate">Date</label>
+              <input type="date" id="sesCorrDate" value="{{ selected_date }}" class="form-control form-control-sm" readonly>
+            </div>
+            <div class="col-6">
+              <label class="form-label small fw-semibold" for="sesCorrStatus">Status *</label>
+              <select id="sesCorrStatus" class="form-select form-select-sm" required>
+                <option value="Present">Present</option>
+                <option value="Late">Late</option>
+                <option value="Absent">Absent</option>
+                <option value="Excused">Excused</option>
+              </select>
+            </div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold" for="sesCorrCheckIn">Check-in Time (optional for Present/Late)</label>
+            <input type="time" step="1" id="sesCorrCheckIn" class="form-control form-control-sm">
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold" for="sesCorrReason">Reason for Correction *</label>
+            <textarea id="sesCorrReason" rows="2" class="form-control form-control-sm" placeholder="Provide reason for manual adjustment..." required></textarea>
+          </div>
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" id="sesCorrConfirm" required>
+            <label class="form-check-label small" for="sesCorrConfirm">
+              Confirm this change and record it in the security audit log.
+            </label>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm fw-semibold">Confirm &amp; Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  SRRL.bindClassSectionFilter('openClassSelect', 'openSectionSelect', true);
+
+  const sesAcademic = document.getElementById('sesFilterAcademic');
+  const sesClass = document.getElementById('sesFilterClass');
+  const sesSection = document.getElementById('sesFilterSection');
+
+  if (sesAcademic && sesClass && sesSection) {
+    sesAcademic.addEventListener('change', () => {
+      SRRL.loadDynamicClasses(sesAcademic, sesClass, sesSection, {
+        classPlaceholder: 'All Classes',
+        sectionPlaceholder: 'All Sections',
+      });
+    });
+    sesClass.addEventListener('change', () => {
+      SRRL.loadDynamicSections(sesClass, sesSection, { sectionPlaceholder: 'All Sections' });
+    });
+  }
+
+  const modalEl = document.getElementById('sessionDetailModal');
+  const modal = modalEl ? new bootstrap.Modal(modalEl) : null;
+  const modalTitle = document.getElementById('sessionModalTitle');
+  const modalBody = document.getElementById('sessionModalBody');
+  const modalFullLink = document.getElementById('sessionModalFullLink');
+
+  document.querySelectorAll('.view-session-modal-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const sid = btn.dataset.sessionId;
+      if (!modal || !sid) return;
+      modalTitle.textContent = 'Loading Session...';
+      modalBody.innerHTML = '<div class="text-center py-4"><div class="spinner-border text-primary"></div></div>';
+      modalFullLink.href = `/attendance/sessions/${sid}`;
+      modal.show();
+
+      const { ok, data } = await SRRL.fetchJson(`/attendance/api/sessions/${sid}`, { method: 'GET' });
+      if (!ok || !data.ok) {
+        modalBody.innerHTML = `<div class="alert alert-danger">${SRRL.escapeHtml(data.message || 'Unable to load session.')}</div>`;
+        return;
+      }
+
+      const s = data.session;
+      modalTitle.textContent = `${s.session_code} — ${s.class_name} (Section ${s.section_name})`;
+      const rowsHtml = (data.roster || []).map((r) => `
+        <tr>
+          <td>${r.roll_number}</td>
+          <td><code>${SRRL.escapeHtml(r.student_id)}</code></td>
+          <td class="fw-semibold">${SRRL.escapeHtml(r.full_name)}</td>
+          <td>${SRRL.escapeHtml(r.status)}</td>
+          <td>${SRRL.escapeHtml(r.check_in_time)}</td>
+          <td class="small">${SRRL.escapeHtml(r.verification_label)}</td>
+        </tr>`).join('');
+
+      modalBody.innerHTML = `
+        <div class="row g-2 small mb-3 surface-subtle rounded p-3">
+          <div class="col-md-3"><strong>Academic Session:</strong> ${SRRL.escapeHtml(s.academic_session_name)}</div>
+          <div class="col-md-3"><strong>Date:</strong> ${SRRL.escapeHtml(s.session_date)}</div>
+          <div class="col-md-3"><strong>Status:</strong> ${SRRL.escapeHtml(s.status.toUpperCase())}</div>
+          <div class="col-md-3"><strong>Late Cutoff:</strong> ${SRRL.escapeHtml(s.late_cutoff_time)}</div>
+          <div class="col-md-3"><strong>Opened:</strong> ${SRRL.escapeHtml(s.opened_at)} (${SRRL.escapeHtml(s.opened_by_name)})</div>
+          <div class="col-md-3"><strong>Closed:</strong> ${SRRL.escapeHtml(s.closed_at)} (${SRRL.escapeHtml(s.closed_by_name)})</div>
+          <div class="col-md-3"><strong>Counts:</strong> P ${s.present_count} / L ${s.late_count} / A ${s.absent_count}</div>
+          <div class="col-md-3"><strong>Completion:</strong> ${s.completion_pct}% (${s.marked_count}/${s.total_students})</div>
+        </div>
+        <div class="table-responsive">
+          <table class="table table-sm table-hover align-middle mb-0">
+            <thead class="table-light">
+              <tr><th>Roll</th><th>Student ID</th><th>Student Name</th><th>Status</th><th>Check-in</th><th>Verification</th></tr>
+            </thead>
+            <tbody>${rowsHtml || '<tr><td colspan="6" class="text-center text-muted py-3">No students enrolled.</td></tr>'}</tbody>
+          </table>
+        </div>`;
+    });
+  });
+
+  // Daily Attendance Correction Modal
+  const corrModalEl = document.getElementById('sessionCorrectionModal');
+  const corrModal = corrModalEl ? new bootstrap.Modal(corrModalEl) : null;
+  const corrForm = document.getElementById('sessionCorrectionForm');
+  const corrPk = document.getElementById('sesCorrStudentPk');
+  const corrInfo = document.getElementById('sesCorrStudentInfo');
+  const corrDate = document.getElementById('sesCorrDate');
+  const corrStatus = document.getElementById('sesCorrStatus');
+  const corrCheckIn = document.getElementById('sesCorrCheckIn');
+  const corrReason = document.getElementById('sesCorrReason');
+  const corrConfirm = document.getElementById('sesCorrConfirm');
+  const corrAlert = document.getElementById('sesCorrAlert');
+
+  document.querySelectorAll('.open-session-corr-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!corrModal) return;
+      corrPk.value = btn.dataset.studentPk;
+      corrInfo.innerHTML = `<strong>${SRRL.escapeHtml(btn.dataset.studentName)}</strong> (<code>${SRRL.escapeHtml(btn.dataset.studentId)}</code>)`;
+      corrStatus.value = ['Present', 'Late', 'Absent', 'Excused'].includes(btn.dataset.status) ? btn.dataset.status : 'Present';
+      corrCheckIn.value = btn.dataset.checkin || '';
+      corrReason.value = btn.dataset.remarks || '';
+      corrConfirm.checked = false;
+      corrAlert.className = 'alert d-none small mb-3';
+      corrModal.show();
+    });
+  });
+
+  if (corrForm) {
+    corrForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!corrConfirm.checked) return;
+      const { ok, data } = await SRRL.fetchJson('/attendance/api/manual', {
+        method: 'POST',
+        body: JSON.stringify({
+          student_pk: Number(corrPk.value),
+          date: corrDate.value,
+          status: corrStatus.value,
+          check_in_time: corrCheckIn.value || null,
+          remarks: corrReason.value.trim(),
+          verification_method: 'manual_corrected',
+          allow_update: true,
+        }),
+      });
+      if (ok && data.ok) {
+        corrModal.hide();
+        window.location.reload();
+      } else {
+        corrAlert.className = 'alert alert-danger small mb-3';
+        corrAlert.textContent = data.message || 'Could not update attendance record.';
+      }
+    });
+  }
+});
+</script>
+{% endblock %}

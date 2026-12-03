@@ -1,0 +1,161 @@
+{% extends "layouts/staff_base.html" %}
+{% block title %}{{ analytics.class_info.class_name }} Attendance{% endblock %}
+{% block page_title %}{{ analytics.class_info.class_name }} &mdash; Detailed Attendance Overview{% endblock %}
+
+{% block content %}
+<div class="card-clean p-3 p-lg-4 mb-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div>
+      <div class="small fw-bold text-primary">{{ SCHOOL_NAME }} &bull; {{ analytics.academic_session_name }}</div>
+      <h2 class="h5 fw-bold mb-0">{{ analytics.class_info.class_name }} ({{ analytics.class_info.total_students }} Enrolled Students)</h2>
+    </div>
+    <form method="get" class="d-flex flex-wrap align-items-center gap-2">
+      <input type="date" name="date" value="{{ analytics.target_date }}" class="form-control form-control-sm" style="width: auto;">
+      <button type="submit" class="btn btn-primary btn-sm">Load Date</button>
+      <a href="{{ url_for('attendance.export_csv', class_id=analytics.class_info.class_id, date=analytics.target_date) }}" class="btn btn-success btn-sm">
+        <i class="bi bi-download me-1"></i> Export Class CSV
+      </a>
+      <a href="{{ url_for('attendance.class_overview', date=analytics.target_date) }}" class="btn btn-outline-secondary btn-sm">All Classes</a>
+    </form>
+  </div>
+</div>
+
+<!-- Section-wise Breakdown + 14-Day History Chart -->
+<div class="row g-4 mb-4">
+  <div class="col-lg-6">
+    <div class="card-clean p-3 p-lg-4 h-100">
+      <h3 class="h6 fw-bold mb-3">Section-Wise Statistics ({{ analytics.target_date }})</h3>
+      <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle mb-0">
+          <thead class="table-light">
+            <tr>
+              <th>Section</th>
+              <th>Class Teacher</th>
+              <th>Students</th>
+              <th>P / L / A</th>
+              <th>Rate</th>
+              <th class="text-end">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for sec in analytics.class_info.sections %}
+            <tr>
+              <td class="fw-semibold">Section {{ sec.section_name }} <small class="text-muted">({{ sec.room_number }})</small></td>
+              <td class="small">{{ sec.teacher_name }}</td>
+              <td>{{ sec.total_students }}</td>
+              <td class="small text-nowrap">
+                <span class="text-success fw-bold">{{ sec.present }}</span> /
+                <span class="text-warning fw-bold">{{ sec.late }}</span> /
+                <span class="text-danger fw-bold">{{ sec.absent }}</span>
+              </td>
+              <td><span class="badge badge-soft-primary">{{ sec.rate }}%</span></td>
+              <td class="text-end">
+                <a href="{{ url_for('attendance.live', class_id=analytics.class_info.class_id, section_id=sec.section_id, date=analytics.target_date) }}" class="btn btn-outline-primary btn-sm">Live</a>
+              </td>
+            </tr>
+            {% else %}
+            <tr><td colspan="6" class="text-center text-muted py-3">No sections configured.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-6">
+    <div class="card-clean p-3 p-lg-4 h-100">
+      <h3 class="h6 fw-bold mb-3">14-Day Historical Attendance Trend</h3>
+      <div style="height: 240px;">
+        <canvas id="classTrendChart"></canvas>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Daily Records Table -->
+<div class="card-clean p-3 p-lg-4">
+  <h3 class="h6 fw-bold mb-3">Attendance Records for {{ analytics.target_date }}</h3>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead class="table-light">
+        <tr>
+          <th>Attendance ID</th>
+          <th>Student ID</th>
+          <th>Student Name</th>
+          <th>Section</th>
+          <th>Check-in Time</th>
+          <th>Status</th>
+          <th>Verification</th>
+          <th>Remarks</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in analytics.records %}
+        <tr>
+          <td><code class="small">{{ r.attendance_code }}</code></td>
+          <td><code>{{ r.student_id }}</code></td>
+          <td class="fw-semibold">{{ r.student_name }}</td>
+          <td>Section {{ r.section_name }}</td>
+          <td>{{ r.check_in_time }}</td>
+          <td>
+            {% if r.status == 'Present' %}
+              <span class="badge badge-soft-success">Present</span>
+            {% elif r.status == 'Late' %}
+              <span class="badge badge-soft-warning">Late</span>
+            {% else %}
+              <span class="badge badge-soft-danger">Absent</span>
+            {% endif %}
+          </td>
+          <td><span class="badge badge-soft-secondary">{{ r.verification }}</span></td>
+          <td class="small text-muted">{{ r.remarks }}</td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="8" class="text-center text-muted py-4">No attendance records recorded for this class on {{ analytics.target_date }}.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<div id="classDetailConfig" class="d-none" data-trend="{{ analytics.trend | tojson | forceescape }}"></div>
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  const cfgEl = document.getElementById('classDetailConfig');
+  const trendData = cfgEl ? JSON.parse(cfgEl.dataset.trend || '{"labels":[],"present":[],"late":[],"absent":[]}') : { labels: [], present: [], late: [], absent: [] };
+  let trendChart = null;
+
+  function renderTrend() {
+    const canvas = document.getElementById('classTrendChart');
+    if (!canvas || typeof Chart === 'undefined') return;
+    const pal = SRRL.Theme.getChartPalette();
+    if (trendChart) trendChart.destroy();
+    trendChart = new Chart(canvas, {
+      type: 'bar',
+      data: {
+        labels: trendData.labels,
+        datasets: [
+          { label: 'Present', data: trendData.present, backgroundColor: '#16a34a', borderRadius: 4 },
+          { label: 'Late', data: trendData.late, backgroundColor: '#f59e0b', borderRadius: 4 },
+          { label: 'Absent', data: trendData.absent, backgroundColor: '#ef4444', borderRadius: 4 },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          x: { ticks: { color: pal.textColor }, grid: { color: pal.gridColor } },
+          y: { beginAtZero: true, ticks: { precision: 0, color: pal.textColor }, grid: { color: pal.gridColor } },
+        },
+        plugins: { legend: { position: 'bottom', labels: { color: pal.textColor } } },
+      },
+    });
+  }
+
+  renderTrend();
+  window.addEventListener('srrl:themechange', renderTrend);
+});
+</script>
+{% endblock %}

@@ -1,0 +1,106 @@
+{% extends "layouts/public_base.html" %}
+{% block title %}{{ APP_SHORT_NAME }}{% endblock %}
+
+{% block content %}
+<section class="hero-section py-5">
+  <div class="container py-lg-4 position-relative" style="z-index: 2;">
+    <div class="row align-items-center g-4">
+      <div class="col-lg-7">
+        <span class="badge bg-white text-primary fw-semibold px-3 py-2 mb-3">
+          <i class="bi bi-mortarboard-fill me-1"></i> Official School Attendance Portal
+        </span>
+        <h1 class="display-5 fw-bold mb-2">{{ SCHOOL_NAME }}</h1>
+        <h2 class="h4 text-info-emphasis mb-3" style="color: #bfdbfe !important;">{{ APP_NAME }}</h2>
+        <p class="lead mb-4" style="color: #e0f2fe;">
+          A secure, privacy-first digital attendance platform designed for authorized teachers and school administrators
+          to streamline daily classroom attendance using OpenCV face recognition alongside verified manual alternatives.
+        </p>
+        <div class="d-flex flex-wrap gap-3">
+          {% if is_authenticated %}
+            <a href="{{ url_for('dashboard.index') }}" class="btn btn-light btn-lg text-primary fw-semibold px-4">
+              <i class="bi bi-speedometer2 me-2"></i> Go to Dashboard
+            </a>
+          {% elif needs_initial_admin %}
+            <a href="{{ url_for('auth.setup_admin') }}" class="btn btn-warning btn-lg fw-semibold px-4">
+              <i class="bi bi-person-fill-gear me-2"></i> Initialize First Administrator
+            </a>
+          {% else %}
+            <a href="{{ url_for('auth.login') }}" class="btn btn-light btn-lg text-primary fw-semibold px-4">
+              <i class="bi bi-shield-lock-fill me-2"></i> Authorized Staff Login
+            </a>
+          {% endif %}
+          <a href="{{ url_for('main.privacy_policy') }}" class="btn btn-outline-light btn-lg px-4">
+            <i class="bi bi-file-earmark-lock me-2"></i> Privacy &amp; Consent Policy
+          </a>
+        </div>
+      </div>
+      <div class="col-lg-5">
+        <div class="glass-card p-4 text-white">
+          <div class="d-flex align-items-center gap-3 mb-3">
+            <img src="{{ url_for('static', filename='img/school-logo.svg') }}" alt="Shree Ratna Rajya Laxmi Secondary School Logo" width="68" height="68">
+            <div>
+              <h3 class="h5 fw-bold mb-1">{{ APP_SHORT_NAME }}</h3>
+              <div class="small" style="color: #dbeafe;">{{ SCHOOL_NAME }}</div>
+            </div>
+          </div>
+          <hr class="border-white border-opacity-25">
+          <ul class="list-unstyled mb-0 d-grid gap-2 small">
+            <li><i class="bi bi-check-circle-fill text-info me-2"></i> Real-time webcam detection with single-face validation</li>
+            <li><i class="bi bi-check-circle-fill text-info me-2"></i> Encrypted biometric templates &mdash; no unnecessary raw photos</li>
+            <li><i class="bi bi-check-circle-fill text-info me-2"></i> Confidence threshold &amp; teacher verification safeguards</li>
+            <li><i class="bi bi-check-circle-fill text-info me-2"></i> Alternative manual attendance for non-consenting students</li>
+            <li><i class="bi bi-check-circle-fill text-info me-2"></i> Role-restricted CSV attendance reports &amp; analytics</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="py-5">
+  <div class="container">
+    <div class="text-center mb-4">
+      <h2 class="h3 fw-bold">Built for Accuracy, Security &amp; Student Privacy</h2>
+      <p class="text-muted mb-0">Designed exclusively for authorized school staff; students do not have dashboard access.</p>
+    </div>
+    <div class="row g-4">
+      <div class="col-md-4">
+        <div class="card-clean p-4 h-100">
+          <div class="kpi-icon bg-primary-subtle text-primary mb-3">
+            <i class="bi bi-shield-check"></i>
+          </div>
+          <h3 class="h5 fw-bold">Protected Biometric Templates</h3>
+          <p class="text-muted small mb-0">
+            Face registration generates encrypted mathematical templates linked to Student IDs only after recorded consent,
+            never exposing biometric vectors to ordinary users.
+          </p>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="card-clean p-4 h-100">
+          <div class="kpi-icon bg-info-subtle text-info mb-3">
+            <i class="bi bi-camera-video"></i>
+          </div>
+          <h3 class="h5 fw-bold">Assisted Roll-Call Workflow</h3>
+          <p class="text-muted small mb-0">
+            Teachers select Class and Section, run live recognition or manual roll call, verify uncertain matches,
+            and close the session before unmarked students are marked absent.
+          </p>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="card-clean p-4 h-100">
+          <div class="kpi-icon bg-success-subtle text-success mb-3">
+            <i class="bi bi-bar-chart-line"></i>
+          </div>
+          <h3 class="h5 fw-bold">Analytics &amp; CSV Documentation</h3>
+          <p class="text-muted small mb-0">
+            Track daily, weekly, monthly, and class-wise attendance metrics with Chart.js and export filtered,
+            audit-logged attendance sheets to CSV.
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}

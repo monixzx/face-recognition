@@ -1,0 +1,260 @@
+{% extends "layouts/staff_base.html" %}
+{% block title %}Attendance Reports{% endblock %}
+{% block page_title %}Attendance Reports &amp; CSV Export{% endblock %}
+
+{% block content %}
+<div class="print-only-header mb-4 border-bottom pb-2">
+  <h2 class="h4 fw-bold mb-0">{{ SCHOOL_NAME }}</h2>
+  <div class="small text-muted">{{ APP_NAME }} &mdash; Official Attendance Report</div>
+</div>
+
+<div class="card-clean p-3 p-lg-4 mb-4 no-print">
+  <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+    <div>
+      <div class="small fw-bold text-primary">{{ SCHOOL_NAME }}</div>
+      <h2 class="h6 fw-bold mb-0">Filter Attendance Documentation</h2>
+    </div>
+    <div class="d-flex gap-2">
+      <button type="button" onclick="window.print()" class="btn btn-outline-secondary btn-sm">
+        <i class="bi bi-printer me-1"></i> Print Report
+      </button>
+      <a href="{{ url_for('attendance.export_csv', **filters) }}" class="btn btn-success btn-sm fw-semibold">
+        <i class="bi bi-download me-1"></i> Export CSV (Class-Wise)
+      </a>
+    </div>
+  </div>
+
+  <form method="get" class="row g-2 align-items-end">
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold" for="repSessionSelect">Academic Session</label>
+      <select name="academic_session_id" id="repSessionSelect" class="form-select form-select-sm">
+        <option value="">All Sessions</option>
+        {% for sess in academic_sessions %}
+          <option value="{{ sess.id }}" {% if filters.academic_session_id == sess.id|string %}selected{% endif %}>{{ sess.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold">Exact Date</label>
+      <input type="date" name="date" value="{{ filters.date }}" class="form-control form-control-sm">
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold">From Date</label>
+      <input type="date" name="date_from" value="{{ filters.date_from }}" class="form-control form-control-sm">
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold">To Date</label>
+      <input type="date" name="date_to" value="{{ filters.date_to }}" class="form-control form-control-sm">
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold">Student ID</label>
+      <input type="text" name="student_id" value="{{ filters.student_id }}" class="form-control form-control-sm" placeholder="SRRL-...">
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold">Student Name</label>
+      <input type="text" name="student_name" value="{{ filters.student_name }}" class="form-control form-control-sm" placeholder="Full or partial">
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold">Status</label>
+      <select name="status" class="form-select form-select-sm">
+        <option value="">All</option>
+        <option value="Present" {% if filters.status == 'Present' %}selected{% endif %}>Present</option>
+        <option value="Late" {% if filters.status == 'Late' %}selected{% endif %}>Late</option>
+        <option value="Absent" {% if filters.status == 'Absent' %}selected{% endif %}>Absent</option>
+        <option value="Excused" {% if filters.status == 'Excused' %}selected{% endif %}>Excused</option>
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold">Verification</label>
+      <select name="verification_method" class="form-select form-select-sm">
+        <option value="">All Methods</option>
+        <option value="face" {% if filters.verification_method == 'face' %}selected{% endif %}>Face Recognition</option>
+        <option value="manual" {% if filters.verification_method == 'manual' %}selected{% endif %}>Manual</option>
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold">Class</label>
+      <select name="class_id" id="repClassSelect" class="form-select form-select-sm">
+        <option value="">All Classes</option>
+        {% for cls in classes %}
+          <option value="{{ cls.id }}" {% if filters.class_id == cls.id|string %}selected{% endif %}>{{ cls.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold">Section</label>
+      <select name="section_id" id="repSectionSelect" class="form-select form-select-sm">
+        <option value="">All Sections</option>
+        {% for sec in sections %}
+          <option value="{{ sec.id }}" data-class-id="{{ sec.class_id }}" {% if filters.section_id == sec.id|string %}selected{% endif %}>{{ sec.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-4 d-flex gap-2 justify-content-end">
+      <button type="submit" class="btn btn-primary btn-sm px-4"><i class="bi bi-search me-1"></i> Apply Filters</button>
+      <a href="{{ url_for('attendance.reports') }}" class="btn btn-outline-secondary btn-sm">Clear</a>
+    </div>
+  </form>
+</div>
+
+<div class="row g-3 mb-3">
+  <div class="col-6 col-md-3">
+    <div class="card-clean p-3 text-center">
+      <div class="small text-muted">Matched Records</div>
+      <div class="h4 fw-bold mb-0">{{ summary.total }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="card-clean p-3 text-center">
+      <div class="small text-muted">Present</div>
+      <div class="h4 fw-bold text-success mb-0">{{ summary.present }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="card-clean p-3 text-center">
+      <div class="small text-muted">Late</div>
+      <div class="h4 fw-bold text-warning mb-0">{{ summary.late }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="card-clean p-3 text-center">
+      <div class="small text-muted">Absent</div>
+      <div class="h4 fw-bold text-danger mb-0">{{ summary.absent }}</div>
+    </div>
+  </div>
+</div>
+
+{% if class_groups %}
+<div class="card-clean p-3 p-lg-4 mb-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+    <div>
+      <div class="fw-bold">{{ SCHOOL_NAME }} &mdash; Class-Wise Attendance Overview</div>
+      <div class="small text-muted">Records and CSV exports are arranged by Class, Section, Date, and Roll Number.</div>
+    </div>
+    <span class="badge badge-soft-primary">{{ class_groups|length }} Class(es)</span>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-sm table-hover align-middle mb-0">
+      <thead class="table-light">
+        <tr>
+          <th>Class</th>
+          <th class="text-center">Total</th>
+          <th class="text-center">Present</th>
+          <th class="text-center">Late</th>
+          <th class="text-center">Absent</th>
+          <th class="text-center">Attendance Rate</th>
+          <th class="text-end no-print">Class Export</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for grp in class_groups %}
+        <tr>
+          <td class="fw-semibold">
+            <a href="#class-group-{{ grp.class_id }}" class="text-decoration-none">{{ grp.class_name }}</a>
+          </td>
+          <td class="text-center">{{ grp.total }}</td>
+          <td class="text-center text-success fw-semibold">{{ grp.present }}</td>
+          <td class="text-center text-warning fw-semibold">{{ grp.late }}</td>
+          <td class="text-center text-danger fw-semibold">{{ grp.absent }}</td>
+          <td class="text-center"><span class="badge badge-soft-primary">{{ grp.rate }}%</span></td>
+          <td class="text-end no-print">
+            <a href="{{ url_for('attendance.export_csv', date=filters.date, date_from=filters.date_from, date_to=filters.date_to, student_id=filters.student_id, student_name=filters.student_name, status=filters.status, class_id=grp.class_id, section_id=(filters.section_id if filters.class_id == grp.class_id|string else '')) }}" class="btn btn-outline-success btn-sm">
+              <i class="bi bi-filetype-csv me-1"></i> Export {{ grp.class_name }}
+            </a>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% for grp in class_groups %}
+<div class="card-clean p-3 p-lg-4 mb-4" id="class-group-{{ grp.class_id }}">
+  <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+    <div>
+      <div class="small text-muted">{{ SCHOOL_NAME }}</div>
+      <h3 class="h6 fw-bold mb-0">{{ grp.class_name }} &mdash; Attendance Records</h3>
+    </div>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <span class="badge badge-soft-secondary">Total: {{ grp.total }}</span>
+      <span class="badge badge-soft-success">Present: {{ grp.present }}</span>
+      <span class="badge badge-soft-warning">Late: {{ grp.late }}</span>
+      <span class="badge badge-soft-danger">Absent: {{ grp.absent }}</span>
+      <a href="{{ url_for('attendance.export_csv', date=filters.date, date_from=filters.date_from, date_to=filters.date_to, student_id=filters.student_id, student_name=filters.student_name, status=filters.status, class_id=grp.class_id, section_id=(filters.section_id if filters.class_id == grp.class_id|string else '')) }}" class="btn btn-success btn-sm no-print">
+        <i class="bi bi-download me-1"></i> Export Class CSV
+      </a>
+    </div>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead class="table-light">
+        <tr>
+          <th>Roll</th>
+          <th>Attendance ID</th>
+          <th>Student ID</th>
+          <th>Student Name</th>
+          <th>Section</th>
+          <th>Date</th>
+          <th>Check-in Time</th>
+          <th>Attendance Status</th>
+          <th>Marked By</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for rec in grp.records %}
+        <tr>
+          <td>{{ rec.student.roll_number if rec.student else '-' }}</td>
+          <td><code class="small">{{ rec.attendance_code }}</code></td>
+          <td><code>{{ rec.student_code }}</code></td>
+          <td class="fw-semibold">{{ rec.student_name }}</td>
+          <td>Section {{ rec.section.name if rec.section else '-' }}</td>
+          <td>{{ rec.attendance_date.strftime('%Y-%m-%d') }}</td>
+          <td>{{ rec.check_in_time.strftime('%H:%M:%S') if rec.check_in_time else '-' }}</td>
+          <td>
+            {% if rec.status == 'Present' %}
+              <span class="badge badge-soft-success">Present</span>
+            {% elif rec.status == 'Late' %}
+              <span class="badge badge-soft-warning">Late</span>
+            {% elif rec.status == 'Excused' %}
+              <span class="badge badge-soft-primary">Excused</span>
+            {% else %}
+              <span class="badge badge-soft-danger">Absent</span>
+            {% endif %}
+          </td>
+          <td class="small text-muted">{{ rec.marked_by_name }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endfor %}
+{% else %}
+<div class="card-clean p-4 text-center text-muted">
+  No attendance records match the selected filters.
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  SRRL.bindClassSectionFilter('repClassSelect', 'repSectionSelect', true);
+  const sessEl = document.getElementById('repSessionSelect');
+  const clsEl = document.getElementById('repClassSelect');
+  const secEl = document.getElementById('repSectionSelect');
+  if (sessEl && clsEl && secEl) {
+    sessEl.addEventListener('change', () => {
+      SRRL.loadDynamicClasses(sessEl, clsEl, secEl, {
+        classPlaceholder: 'All Classes',
+        sectionPlaceholder: 'All Sections',
+      });
+    });
+    clsEl.addEventListener('change', () => {
+      SRRL.loadDynamicSections(clsEl, secEl, { sectionPlaceholder: 'All Sections' });
+    });
+  }
+});
+</script>
+{% endblock %}

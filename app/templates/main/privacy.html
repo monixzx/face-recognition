@@ -1,0 +1,54 @@
+{% extends "layouts/public_base.html" %}
+{% block title %}Biometric Privacy &amp; Retention Policy{% endblock %}
+
+{% block content %}
+<div class="container py-5">
+  <div class="row justify-content-center">
+    <div class="col-lg-9">
+      <div class="card-clean p-4 p-lg-5">
+        <div class="d-flex align-items-center gap-3 mb-4">
+          <img src="{{ url_for('static', filename='img/school-logo.svg') }}" alt="School Crest" width="52" height="52">
+          <div>
+            <div class="small text-primary fw-bold text-uppercase">{{ SCHOOL_NAME }}</div>
+            <h1 class="h3 fw-bold mb-0">Biometric Privacy, Informed Consent &amp; Data Retention Policy</h1>
+          </div>
+        </div>
+
+        <h2 class="h5 fw-bold text-primary mt-4">1. School Authorization &amp; Informed Consent</h2>
+        <p class="text-muted">
+          Biometric face templates are collected only with official authorization from {{ SCHOOL_NAME }} and documented
+          informed consent from the student and/or parent/guardian. Consent status is recorded in the database before any
+          face template can be enrolled.
+        </p>
+
+        <h2 class="h5 fw-bold text-primary mt-4">2. Non-Biometric Alternative Attendance</h2>
+        <p class="text-muted">
+          Students who decline biometric consent, withdraw consent, or cannot use facial recognition for any reason are
+          automatically supported through manual attendance roll call without penalty.
+        </p>
+
+        <h2 class="h5 fw-bold text-primary mt-4">3. Template Protection &amp; Minimal Data Storage</h2>
+        <p class="text-muted">
+          During face registration, the system processes live camera frames in memory to verify a single detectable face,
+          computes a numerical feature vector, and immediately encrypts it using authenticated symmetric encryption (Fernet)
+          with SHA-256 integrity verification. Unnecessary raw webcam capture images are not stored, and biometric templates
+          are never displayed to users or exposed in URLs.
+        </p>
+
+        <h2 class="h5 fw-bold text-primary mt-4">4. Confidence Threshold &amp; Non-Disciplinary Safeguard</h2>
+        <p class="text-muted">
+          Uncertain face matches require manual confirmation by an authorized teacher. Automated face recognition results are
+          used strictly as an attendance assistance tool and must never serve as the sole basis for disciplinary decisions.
+        </p>
+
+        <h2 class="h5 fw-bold text-primary mt-4">5. Data Retention &amp; Deletion</h2>
+        <p class="text-muted mb-0">
+          Biometric templates carry a configurable retention expiry (default 1,095 days / 3 academic years). Authorized
+          administrators can update or permanently delete a student's biometric template at any time, and expired templates
+          can be purged via the administrative retention command (<code>flask purge-expired-templates</code>).
+        </p>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
