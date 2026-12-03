@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Smart Face Recognition Attendance System
 
 **School:** Shree Ratna Rajya Laxmi Secondary School  
@@ -182,3 +183,6 @@ If starting with a clean database (`init-db` without `seed-demo`):
 ```bash
 pytest -v
 ```
+=======
+# face-recognition
+>>>>>>> 6e339636bd5cb34917d5393fa319f3b81b824a57
