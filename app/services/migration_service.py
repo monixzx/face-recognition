@@ -33,6 +33,8 @@ REQUIRED_INDEXES: List[Tuple[str, str, Tuple[str, ...]]] = [
 
 def backup_sqlite_database() -> Optional[str]:
     """Create an atomic timestamped SQLite backup before running schema migrations."""
+    if current_app.config.get("IS_VERCEL"):
+        return None
     uri = str(current_app.config.get("SQLALCHEMY_DATABASE_URI") or "")
     if not uri.startswith("sqlite:///") or ":memory:" in uri:
         return None

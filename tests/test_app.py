@@ -1064,3 +1064,210 @@ def test_template_progress_bars_and_json_data_attributes(client, app):
     assert m_cls is not None
     parsed_chart = json.loads(html_lib.unescape(m_cls.group(1)))
     assert "labels" in parsed_chart
+
+
+def test_vercel_serverless_config_validation_and_storage(client, app, tmp_path):
+    import json as json_lib
+    from cryptography.fernet import Fernet
+    from config import Config, _build_engine_options, normalize_database_url
+
+    # 1) Database URL normalization and MySQL pooling options
+    assert normalize_database_url("mysql://u:p@host:3306/db") == "mysql+pymysql://u:p@host:3306/db"
+    mysql_opts = _build_engine_options("mysql+pymysql://u:p@host:3306/db")
+    assert mysql_opts["pool_pre_ping"] is True
+    assert mysql_opts["connect_args"]["connect_timeout"] == 10
+
+    # 2) Production/Vercel validation rejects missing DB, SQLite, weak secret, missing bio key
+    class BaseProdCheck(Config):
+        TESTING = False
+        IS_VERCEL = True
+        IS_PRODUCTION = True
+        INSTANCE_DIR = str(tmp_path / "vercel_tmp_inst")
+        UPLOAD_FOLDER = str(tmp_path / "vercel_tmp_uploads")
+
+    class MissingDbProd(BaseProdCheck):
+        SQLALCHEMY_DATABASE_URI = ""
+
+    with pytest.raises(RuntimeError, match="DATABASE_URL"):
+        create_app(MissingDbProd)
+
+    class SqliteProd(BaseProdCheck):
+        SQLALCHEMY_DATABASE_URI = "sqlite:///bad.db"
+
+    with pytest.raises(RuntimeError, match="SQLite"):
+        create_app(SqliteProd)
+
+    class WeakSecretProd(BaseProdCheck):
+        SQLALCHEMY_DATABASE_URI = "mysql+pymysql://u:p@db.example.com:3306/att"
+        SECRET_KEY = "dev-only-change-in-production-srrlss-key"
+        BIOMETRIC_ENCRYPTION_KEY = Fernet.generate_key().decode("utf-8")
+
+    with pytest.raises(RuntimeError, match="SECRET_KEY"):
+        create_app(WeakSecretProd)
+
+    class MissingBioProd(BaseProdCheck):
+        SQLALCHEMY_DATABASE_URI = "mysql+pymysql://u:p@db.example.com:3306/att"
+        SECRET_KEY = "strong-prod-secret-value"
+        BIOMETRIC_ENCRYPTION_KEY = ""
+
+    with pytest.raises(RuntimeError, match="BIOMETRIC_ENCRYPTION_KEY"):
+        create_app(MissingBioProd)
+
+    class ValidProd(BaseProdCheck):
+        SQLALCHEMY_DATABASE_URI = "mysql+pymysql://u:p@db.example.com:3306/att"
+        SQLALCHEMY_ENGINE_OPTIONS = _build_engine_options("mysql+pymysql://u:p@db.example.com:3306/att")
+        SECRET_KEY = "strong-prod-secret-value"
+        BIOMETRIC_ENCRYPTION_KEY = Fernet.generate_key().decode("utf-8")
+
+    prod_app = create_app(ValidProd)
+    assert prod_app.config["IS_VERCEL"] is True
+    assert not (tmp_path / "vercel_tmp_inst").exists()
+    assert not (tmp_path / "vercel_tmp_uploads").exists()
+
+    # 3) Local photo upload, auth protection, edit replacement, and deletion
+    img_bytes_io = io.BytesIO()
+    cv2_img = np.full((120, 120, 3), 200, dtype=np.uint8)
+    ok_enc, buf_enc = cv2.imencode(".png", cv2_img)
+    assert ok_enc
+    img_bytes_io.write(buf_enc.tobytes())
+    img_bytes_io.seek(0)
+
+    app.config["UPLOAD_FOLDER"] = str(tmp_path / "local_photos")
+    with app.app_context():
+        _create_admin()
+        sess, cls, sec = _create_structure()
+        t_other = Teacher(
+            employee_id="TCH-999",
+            username="teacher_scoped",
+            full_name="Other Section Teacher",
+            email="other@srrlss.edu.np",
+            can_register_students=False,
+            is_active=True,
+        )
+        t_other.set_password("TeacherPass1!")
+        cls_other = SchoolClass(name="Grade 7", numeric_level=7, academic_session_id=sess.id)
+        db.session.add_all([t_other, cls_other])
+        db.session.flush()
+        sec_other = Section(name="A", class_id=cls_other.id)
+        db.session.add(sec_other)
+        db.session.flush()
+        sec_other.class_teacher_id = t_other.id
+        db.session.commit()
+        cls_id, sec_id = cls.id, sec.id
+
+    _login(client, "admin", "admin", "Password@123")
+    reg_photo_res = client.post(
+        "/students/register",
+        data={
+            "student_id": "SRRL-801",
+            "full_name": "Photo Student",
+            "class_id": cls_id,
+            "section_id": sec_id,
+            "roll_number": "1",
+            "registration_date": date.today().isoformat(),
+            "photo": (img_bytes_io, "student.png"),
+        },
+        content_type="multipart/form-data",
+        follow_redirects=True,
+    )
+    assert reg_photo_res.status_code == 200
+    assert b"Photo Student" in reg_photo_res.data
+
+    with app.app_context():
+        st = Student.query.filter_by(student_id="SRRL-801").first()
+        assert st is not None and st.photo_filename is not None
+        st_pk = st.id
+        saved_file = tmp_path / "local_photos" / st.photo_filename
+        assert saved_file.is_file()
+
+    # Authorized admin retrieves photo -> 200
+    assert client.get(f"/students/{st_pk}/photo").status_code == 200
+
+    # Scoped teacher outside student's class gets 403
+    client.post("/auth/logout")
+    _login(client, "teacher", "teacher_scoped", "TeacherPass1!")
+    assert client.get(f"/students/{st_pk}/photo").status_code == 403
+    client.post("/auth/logout")
+
+    # Anonymous user redirected
+    assert client.get(f"/students/{st_pk}/photo").status_code == 302
+
+    # 4) Serverless storage: missing BLOB_READ_WRITE_TOKEN fails clearly; configured token uses Blob API
+    _login(client, "admin", "admin", "Password@123")
+    app.config["IS_VERCEL"] = True
+    app.config["BLOB_READ_WRITE_TOKEN"] = ""
+
+    img_bytes_io2 = io.BytesIO(buf_enc.tobytes())
+    no_blob_res = client.post(
+        "/students/register",
+        data={
+            "student_id": "SRRL-802",
+            "full_name": "Serverless NoBlob",
+            "class_id": cls_id,
+            "section_id": sec_id,
+            "roll_number": "2",
+            "registration_date": date.today().isoformat(),
+            "photo": (img_bytes_io2, "student2.png"),
+        },
+        content_type="multipart/form-data",
+        follow_redirects=True,
+    )
+    assert b"BLOB_READ_WRITE_TOKEN" in no_blob_res.data
+
+    # Mocked Vercel Blob upload, read, and delete
+    app.config["BLOB_READ_WRITE_TOKEN"] = "vercel_blob_rw_test_token"
+
+    class _FakeResp:
+        def __init__(self, payload_bytes: bytes, content_type: str = "application/json"):
+            self._bytes = payload_bytes
+            self.headers = {"Content-Type": content_type}
+
+        def read(self):
+            return self._bytes
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    fake_blob_url = "https://store.public.blob.vercel-storage.com/student-photos/test.jpg"
+
+    def _fake_urlopen(req, timeout=12):
+        if req.full_url.startswith("https://blob.vercel-storage.com/student-photos/"):
+            return _FakeResp(json_lib.dumps({"url": fake_blob_url}).encode("utf-8"))
+        if req.full_url == fake_blob_url:
+            return _FakeResp(b"fake-jpeg-bytes", content_type="image/jpeg")
+        if req.full_url == "https://blob.vercel-storage.com/delete":
+            return _FakeResp(b"{}")
+        raise AssertionError(f"Unexpected URL: {req.full_url}")
+
+    img_bytes_io3 = io.BytesIO(buf_enc.tobytes())
+    with patch("app.services.storage_service.urllib.request.urlopen", side_effect=_fake_urlopen):
+        blob_res = client.post(
+            "/students/register",
+            data={
+                "student_id": "SRRL-803",
+                "full_name": "Blob Student",
+                "class_id": cls_id,
+                "section_id": sec_id,
+                "roll_number": "3",
+                "registration_date": date.today().isoformat(),
+                "photo": (img_bytes_io3, "blob.png"),
+            },
+            content_type="multipart/form-data",
+            follow_redirects=True,
+        )
+        assert blob_res.status_code == 200
+        with app.app_context():
+            st_blob = Student.query.filter_by(student_id="SRRL-803").first()
+            assert st_blob is not None
+            assert st_blob.photo_filename == f"blob:{fake_blob_url}"
+            st_blob_pk = st_blob.id
+
+        photo_proxy = client.get(f"/students/{st_blob_pk}/photo")
+        assert photo_proxy.status_code == 200
+        assert photo_proxy.data == b"fake-jpeg-bytes"
+
+        del_res = client.post(f"/students/{st_blob_pk}/delete", follow_redirects=True)
+        assert del_res.status_code == 200

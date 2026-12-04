@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-import os
+import io
 import re
 import uuid
 from datetime import date, datetime, timezone
-from pathlib import Path
 
 from flask import (
     Blueprint,
+    Response,
     abort,
     current_app,
     flash,
@@ -17,7 +17,6 @@ from flask import (
     redirect,
     render_template,
     request,
-    send_from_directory,
     url_for,
 )
 from flask_login import current_user
@@ -40,6 +39,11 @@ from app.services.attendance_service import (
     get_current_academic_session,
     get_student_month_calendar,
     get_student_profile_data,
+)
+from app.services.storage_service import (
+    delete_student_photo,
+    read_student_photo,
+    save_student_photo_bytes,
 )
 
 students_bp = Blueprint("students", __name__, url_prefix="/students")
@@ -68,11 +72,10 @@ def _save_student_photo(file_storage) -> tuple[bool, str, str | None]:
         return False, "Uploaded photograph is not a valid image file.", None
 
     img.thumbnail((600, 600))
-    upload_dir = Path(current_app.config["UPLOAD_FOLDER"])
-    upload_dir.mkdir(parents=True, exist_ok=True)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=88, optimize=True)
     filename = f"{uuid.uuid4().hex}.jpg"
-    img.save(upload_dir / filename, format="JPEG", quality=88, optimize=True)
-    return True, "", filename
+    return save_student_photo_bytes(buf.getvalue(), filename)
 
 
 @students_bp.route("/")
@@ -338,7 +341,7 @@ def register():
 
         if errors or school_class is None or section is None:
             if photo_filename:
-                (Path(current_app.config["UPLOAD_FOLDER"]) / photo_filename).unlink(missing_ok=True)
+                delete_student_photo(photo_filename)
             for err in errors:
                 flash(err, "danger")
             return render_template(
@@ -383,7 +386,7 @@ def register():
         except IntegrityError:
             db.session.rollback()
             if photo_filename:
-                (Path(current_app.config["UPLOAD_FOLDER"]) / photo_filename).unlink(missing_ok=True)
+                delete_student_photo(photo_filename)
             flash(
                 "Duplicate Student ID or duplicate Roll Number in the same Class and Section.",
                 "danger",
@@ -461,7 +464,7 @@ def edit(student_pk: int):
 
         if errors or school_class is None or section is None:
             if new_photo:
-                (Path(current_app.config["UPLOAD_FOLDER"]) / new_photo).unlink(missing_ok=True)
+                delete_student_photo(new_photo)
             for err in errors:
                 flash(err, "danger")
         else:
@@ -485,8 +488,6 @@ def edit(student_pk: int):
 
             if new_photo:
                 student.photo_filename = new_photo
-                if old_photo:
-                    (Path(current_app.config["UPLOAD_FOLDER"]) / old_photo).unlink(missing_ok=True)
 
             # If consent withdrawn or alternative-only enabled, remove stored biometric template
             if (not biometric_consent or alternative_only) and student.face_template:
@@ -506,10 +507,14 @@ def edit(student_pk: int):
                     details=f"Updated student profile for {student.full_name}.",
                 )
                 db.session.commit()
+                if new_photo and old_photo:
+                    delete_student_photo(old_photo)
                 flash(f"Updated record for {student.full_name}.", "success")
                 return redirect(url_for("students.index"))
             except IntegrityError:
                 db.session.rollback()
+                if new_photo:
+                    delete_student_photo(new_photo)
                 flash("Roll number already exists in the selected Class and Section.", "danger")
 
     return render_template(
@@ -542,7 +547,7 @@ def delete(student_pk: int):
     db.session.commit()
 
     if photo_filename:
-        (Path(current_app.config["UPLOAD_FOLDER"]) / photo_filename).unlink(missing_ok=True)
+        delete_student_photo(photo_filename)
 
     flash(f"Student {sname} ({sid}) and associated biometric data removed.", "info")
     return redirect(url_for("students.index"))
@@ -551,15 +556,21 @@ def delete(student_pk: int):
 @students_bp.route("/<int:student_pk>/photo")
 @staff_required
 def photo(student_pk: int):
-    """Serve student photo exclusively to authenticated school staff."""
+    """Serve student photo exclusively to authorized school staff."""
     student = db.session.get(Student, student_pk)
     if student is None or not student.photo_filename:
         abort(404)
-    upload_dir = current_app.config["UPLOAD_FOLDER"]
-    file_path = os.path.join(upload_dir, student.photo_filename)
-    if not os.path.isfile(file_path):
+    if not can_access_class_section(class_id=student.class_id, section_id=student.section_id):
+        abort(403)
+    loaded = read_student_photo(student.photo_filename)
+    if loaded is None:
         abort(404)
-    return send_from_directory(upload_dir, student.photo_filename)
+    data, mimetype = loaded
+    return Response(
+        data,
+        mimetype=mimetype,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
 
 
 @students_bp.route("/api/sections/<int:class_id>")

@@ -16,13 +16,26 @@ from flask_login import current_user
 
 def _resolve_fernet_key() -> bytes:
     """Resolve or persistently derive a valid 32-byte urlsafe base64 Fernet key."""
-    env_key = current_app.config.get("BIOMETRIC_ENCRYPTION_KEY") or ""
+    env_key = (current_app.config.get("BIOMETRIC_ENCRYPTION_KEY") or "").strip()
     if env_key:
         try:
             Fernet(env_key.encode("utf-8"))
             return env_key.encode("utf-8")
-        except (ValueError, TypeError):
-            pass
+        except (ValueError, TypeError) as exc:
+            if current_app.config.get("IS_PRODUCTION") or current_app.config.get("IS_VERCEL"):
+                raise RuntimeError("Invalid BIOMETRIC_ENCRYPTION_KEY format in production.") from exc
+
+    # In testing or first local run, derive/persist key without touching read-only deployment dirs
+    if current_app.config.get("TESTING"):
+        digest = hashlib.sha256(
+            current_app.config["SECRET_KEY"].encode("utf-8")
+        ).digest()
+        return base64.urlsafe_b64encode(digest)
+
+    if current_app.config.get("IS_PRODUCTION") or current_app.config.get("IS_VERCEL"):
+        raise RuntimeError(
+            "BIOMETRIC_ENCRYPTION_KEY environment variable is required in production/serverless mode."
+        )
 
     key_file = Path(current_app.instance_path) / ".biometric.key"
     key_file.parent.mkdir(parents=True, exist_ok=True)
@@ -33,13 +46,6 @@ def _resolve_fernet_key() -> bytes:
             return stored
         except (ValueError, TypeError):
             pass
-
-    # In testing or first local run, create a persisted instance key file
-    if current_app.config.get("TESTING"):
-        digest = hashlib.sha256(
-            current_app.config["SECRET_KEY"].encode("utf-8")
-        ).digest()
-        return base64.urlsafe_b64encode(digest)
 
     generated = Fernet.generate_key()
     key_file.write_bytes(generated)

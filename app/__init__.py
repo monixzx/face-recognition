@@ -6,6 +6,7 @@ import os
 from datetime import datetime, timezone
 
 import click
+from cryptography.fernet import Fernet
 from flask import Flask, render_template
 from flask_login import current_user
 from sqlalchemy import inspect
@@ -18,13 +19,59 @@ from app.services.seed_service import seed_demo_data
 from config import Config
 
 
+def _validate_runtime_configuration(app: Flask) -> None:
+    """Validate mandatory security and database configuration in production/serverless mode."""
+    if app.config.get("TESTING"):
+        return
+
+    is_prod = bool(app.config.get("IS_PRODUCTION") or app.config.get("IS_VERCEL"))
+    db_uri = str(app.config.get("SQLALCHEMY_DATABASE_URI") or "").strip()
+
+    if is_prod:
+        if not db_uri:
+            raise RuntimeError(
+                "DATABASE_URL environment variable is required in production/Vercel "
+                "(e.g. mysql+pymysql://user:password@host:3306/dbname?charset=utf8mb4)."
+            )
+        if db_uri.startswith("sqlite:"):
+            raise RuntimeError(
+                "SQLite is not supported as a production/Vercel database. "
+                "Set DATABASE_URL to a MySQL (mysql+pymysql://...) connection string."
+            )
+        secret_key = str(app.config.get("SECRET_KEY") or "")
+        if not secret_key or secret_key == "dev-only-change-in-production-srrlss-key":
+            raise RuntimeError(
+                "SECRET_KEY environment variable must be set to a strong secret in production/Vercel."
+            )
+        bio_key = str(app.config.get("BIOMETRIC_ENCRYPTION_KEY") or "").strip()
+        if not bio_key:
+            raise RuntimeError(
+                "BIOMETRIC_ENCRYPTION_KEY environment variable is required in production/Vercel."
+            )
+        try:
+            Fernet(bio_key.encode("utf-8"))
+        except (ValueError, TypeError) as exc:
+            raise RuntimeError(
+                "BIOMETRIC_ENCRYPTION_KEY must be a valid 32-byte urlsafe base64 Fernet key."
+            ) from exc
+
+
 def create_app(config_class=Config) -> Flask:
     """Create and configure the Flask application instance."""
-    app = Flask(__name__, instance_relative_config=True)
+    is_vercel = bool(getattr(config_class, "IS_VERCEL", False))
+    instance_dir = getattr(config_class, "INSTANCE_DIR", None)
+    app = Flask(
+        __name__,
+        instance_path=instance_dir if instance_dir else None,
+        instance_relative_config=not bool(instance_dir),
+    )
     app.config.from_object(config_class)
+    _validate_runtime_configuration(app)
 
-    os.makedirs(app.instance_path, exist_ok=True)
-    os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
+    if not is_vercel and not app.config.get("TESTING"):
+        os.makedirs(app.instance_path, exist_ok=True)
+        if not app.config.get("BLOB_READ_WRITE_TOKEN"):
+            os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
 
     db.init_app(app)
     login_manager.init_app(app)
@@ -146,7 +193,18 @@ def create_app(config_class=Config) -> Flask:
         db.session.commit()
         click.echo(f"Purged {count} expired biometric template(s).")
 
-    if not app.config.get("TESTING"):
+    @app.teardown_appcontext
+    def shutdown_db_session(exception=None):
+        db.session.remove()
+
+    # Only run automatic SQLite convenience migrations in local development
+    db_uri = str(app.config.get("SQLALCHEMY_DATABASE_URI") or "")
+    if (
+        not app.config.get("TESTING")
+        and not app.config.get("IS_PRODUCTION")
+        and not app.config.get("IS_VERCEL")
+        and db_uri.startswith("sqlite:///")
+    ):
         with app.app_context():
             try:
                 if inspect(db.engine).has_table("admins"):
