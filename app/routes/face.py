@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
-from flask import Blueprint, flash, jsonify, redirect, render_template, request, url_for
+from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user
 from sqlalchemy.orm import joinedload
 
 from app.extensions import db
 from app.models import FaceTemplate, Student
-from app.security import admin_required, record_audit, staff_required
+from app.security import (
+    admin_required,
+    can_access_class_section,
+    get_permitted_class_section_scope,
+    record_audit,
+    staff_required,
+)
 from app.services.face_service import face_service
 
 face_bp = Blueprint("face", __name__, url_prefix="/face")
@@ -19,22 +25,34 @@ face_bp = Blueprint("face", __name__, url_prefix="/face")
 @staff_required
 def register_face(student_pk: int | None = None):
     """Render webcam face registration workspace for authorized teachers and admins."""
-    students = (
+    unrestricted, _, permitted_sections = get_permitted_class_section_scope()
+    students_q = (
         Student.query.options(
             joinedload(Student.school_class),
             joinedload(Student.section),
             joinedload(Student.face_template),
         )
         .filter_by(is_active=True)
-        .order_by(Student.class_id.asc(), Student.section_id.asc(), Student.roll_number.asc())
-        .all()
     )
+    if not unrestricted:
+        if permitted_sections:
+            students_q = students_q.filter(Student.section_id.in_(permitted_sections))
+        else:
+            students_q = students_q.filter(Student.id == -1)
+
+    students = students_q.order_by(
+        Student.class_id.asc(), Student.section_id.asc(), Student.roll_number.asc()
+    ).all()
 
     selected_student = None
     if student_pk is not None:
         selected_student = db.session.get(Student, student_pk)
         if selected_student is None:
             flash("Selected student record was not found.", "warning")
+        elif not can_access_class_section(
+            class_id=selected_student.class_id, section_id=selected_student.section_id
+        ):
+            abort(403)
 
     return render_template(
         "face/register.html",
@@ -83,6 +101,9 @@ def enroll_face():
     student = db.session.get(Student, student_pk_int)
     if student is None or not student.is_active:
         return jsonify({"ok": False, "message": "Active student record not found."}), 404
+
+    if not can_access_class_section(class_id=student.class_id, section_id=student.section_id):
+        return jsonify({"ok": False, "message": "You are not authorized for this student's Class/Section."}), 403
 
     if student.alternative_attendance_only:
         return jsonify({

@@ -6,6 +6,7 @@ from datetime import date, datetime, time, timezone
 from typing import TYPE_CHECKING, Optional
 
 from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String, Text, Time
+from sqlalchemy.dialects.mysql import MEDIUMBLOB
 from sqlalchemy.orm import DynamicMapped, Mapped, mapped_column, relationship
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -297,7 +298,9 @@ class FaceTemplate(_BaseModel):
         Integer, ForeignKey("students.id", ondelete="CASCADE"), unique=True, nullable=False
     )
     student_code: Mapped[str] = mapped_column(String(32), unique=True, nullable=False, index=True)
-    encrypted_template: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    encrypted_template: Mapped[bytes] = mapped_column(
+        LargeBinary().with_variant(MEDIUMBLOB, "mysql"), nullable=False
+    )
     template_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     algorithm_version: Mapped[str] = mapped_column(
         String(40), nullable=False, default="opencv-lbphog-v1"

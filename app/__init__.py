@@ -10,6 +10,7 @@ from cryptography.fernet import Fernet
 from flask import Flask, render_template
 from flask_login import current_user
 from sqlalchemy import inspect
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from app.extensions import csrf, db, login_manager
 from app.models import Admin, FaceTemplate, Teacher
@@ -38,13 +39,20 @@ def _validate_runtime_configuration(app: Flask) -> None:
                 "SQLite is not supported as a production/Vercel database. "
                 "Set DATABASE_URL to a MySQL (mysql+pymysql://...) connection string."
             )
-        secret_key = str(app.config.get("SECRET_KEY") or "")
-        if not secret_key or secret_key == "dev-only-change-in-production-srrlss-key":
+        secret_key = str(app.config.get("SECRET_KEY") or "").strip()
+        if (
+            not secret_key
+            or secret_key
+            in {
+                "dev-only-change-in-production-srrlss-key",
+                "replace-with-a-strong-random-hex-secret-key",
+            }
+        ):
             raise RuntimeError(
                 "SECRET_KEY environment variable must be set to a strong secret in production/Vercel."
             )
         bio_key = str(app.config.get("BIOMETRIC_ENCRYPTION_KEY") or "").strip()
-        if not bio_key:
+        if not bio_key or bio_key == "replace-with-a-valid-fernet-base64-key":
             raise RuntimeError(
                 "BIOMETRIC_ENCRYPTION_KEY environment variable is required in production/Vercel."
             )
@@ -67,6 +75,9 @@ def create_app(config_class=Config) -> Flask:
     )
     app.config.from_object(config_class)
     _validate_runtime_configuration(app)
+
+    if (app.config.get("IS_VERCEL") or app.config.get("IS_PRODUCTION")) and not app.config.get("TESTING"):
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
     if not is_vercel and not app.config.get("TESTING"):
         os.makedirs(app.instance_path, exist_ok=True)
@@ -201,6 +212,7 @@ def create_app(config_class=Config) -> Flask:
     db_uri = str(app.config.get("SQLALCHEMY_DATABASE_URI") or "")
     if (
         not app.config.get("TESTING")
+        and not app.config.get("SKIP_STARTUP_MIGRATIONS")
         and not app.config.get("IS_PRODUCTION")
         and not app.config.get("IS_VERCEL")
         and db_uri.startswith("sqlite:///")

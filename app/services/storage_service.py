@@ -7,11 +7,23 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Optional, Tuple
+from urllib.parse import urlparse
 
 from flask import current_app
 
 VERCEL_BLOB_API_BASE = "https://blob.vercel-storage.com"
 BLOB_REF_PREFIX = "blob:"
+
+
+def _is_allowed_blob_url(blob_url: str) -> bool:
+    """Restrict proxy fetches/deletes strictly to HTTPS Vercel Blob storage hosts."""
+    parsed = urlparse(blob_url)
+    host = (parsed.hostname or "").lower()
+    return (
+        parsed.scheme == "https"
+        and bool(host)
+        and (host == "blob.vercel-storage.com" or host.endswith(".blob.vercel-storage.com"))
+    )
 
 
 def _get_blob_token() -> str:
@@ -78,7 +90,7 @@ def read_student_photo(stored_ref: str) -> Optional[Tuple[bytes, str]]:
 
     if stored_ref.startswith(BLOB_REF_PREFIX):
         blob_url = stored_ref[len(BLOB_REF_PREFIX):].strip()
-        if not blob_url.startswith("https://"):
+        if not _is_allowed_blob_url(blob_url):
             return None
         headers = {}
         token = _get_blob_token()
@@ -107,7 +119,7 @@ def delete_student_photo(stored_ref: Optional[str]) -> None:
     if stored_ref.startswith(BLOB_REF_PREFIX):
         token = _get_blob_token()
         blob_url = stored_ref[len(BLOB_REF_PREFIX):].strip()
-        if not token or not blob_url.startswith("https://"):
+        if not token or not _is_allowed_blob_url(blob_url):
             return
         payload = json.dumps({"urls": [blob_url]}).encode("utf-8")
         req = urllib.request.Request(

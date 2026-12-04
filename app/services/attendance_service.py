@@ -79,9 +79,20 @@ def get_or_create_daily_session(
         opened_by_role=actor_role,
         opened_by_name=actor_name,
     )
-    db.session.add(new_session)
-    db.session.flush()
-    return new_session
+    try:
+        with db.session.begin_nested():
+            db.session.add(new_session)
+            db.session.flush()
+        return new_session
+    except IntegrityError:
+        existing = AttendanceSession.query.filter_by(
+            session_date=session_date,
+            class_id=class_id,
+            section_id=section_id,
+        ).first()
+        if existing is not None:
+            return existing
+        raise
 
 
 def mark_student_attendance(
@@ -294,8 +305,14 @@ def close_daily_session(
             marked_by_name=actor_name,
             remarks="Marked absent upon closing daily attendance session",
         )
-        db.session.add(absent_rec)
-        absent_added += 1
+        try:
+            with db.session.begin_nested():
+                db.session.add(absent_rec)
+                db.session.flush()
+            absent_added += 1
+        except IntegrityError:
+            # Another concurrent request marked this student before session close completed.
+            continue
 
     daily_session.status = "closed"
     daily_session.closed_by_role = actor_role

@@ -313,6 +313,8 @@ def register():
         school_class = db.session.get(SchoolClass, class_id) if class_id else None
         if not school_class or not section or section.class_id != school_class.id:
             errors.append("Selected Section does not belong to the selected Class.")
+        elif not can_access_class_section(class_id=school_class.id, section_id=section.id):
+            abort(403)
 
         if not roll_raw.isdigit() or int(roll_raw) <= 0:
             errors.append("Roll Number must be a positive integer.")
@@ -420,6 +422,8 @@ def edit(student_pk: int):
     student = db.session.get(Student, student_pk)
     if student is None:
         abort(404)
+    if not can_access_class_section(class_id=student.class_id, section_id=student.section_id):
+        abort(403)
 
     current_session = get_current_academic_session()
     classes_q = SchoolClass.query.filter_by(is_active=True)
@@ -451,6 +455,8 @@ def edit(student_pk: int):
         section = db.session.get(Section, section_id) if section_id else None
         if not school_class or not section or section.class_id != school_class.id:
             errors.append("Invalid Class/Section combination.")
+        elif not can_access_class_section(class_id=school_class.id, section_id=section.id):
+            abort(403)
         if not roll_raw.isdigit() or int(roll_raw) <= 0:
             errors.append("Roll Number must be a positive integer.")
         if gmail and not EMAIL_RE.match(gmail):

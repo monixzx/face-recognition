@@ -2,12 +2,15 @@ venv/
 .venv/
 instance/
 tests/
+scripts/
 .pytest_cache/
 __pycache__/
 **/__pycache__/
 *.pyc
 *.pyo
 *.db
+*.db.bak
+*.bak
 *.sqlite
 *.sqlite3
 *.zip

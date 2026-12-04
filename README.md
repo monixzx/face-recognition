@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 # Smart Face Recognition Attendance System
 
 **School:** Shree Ratna Rajya Laxmi Secondary School  
@@ -183,6 +182,19 @@ If starting with a clean database (`init-db` without `seed-demo`):
 ```bash
 pytest -v
 ```
-=======
-# face-recognition
->>>>>>> 6e339636bd5cb34917d5393fa319f3b81b824a57
+
+---
+
+## Migrating Local SQLite Data to TiDB Cloud (MySQL-Compatible) & Deploying on Vercel
+
+1. **Create a TiDB Cloud Serverless database** (e.g. `srrlss_attendance` with `utf8mb4` collation).
+2. **Run a dry-run check first** (opens `instance/attendance.db` strictly read-only without modifying it):
+   ```bash
+   python scripts/migrate_sqlite_to_mysql.py --source-sqlite instance/attendance.db --target-url "$TARGET_DATABASE_URL" --dry-run
+   ```
+3. **Run the full migration** (creates an atomic backup in `instance/backups/`, initializes schema, preserves all IDs/relationships/encrypted values, resets `AUTO_INCREMENT`, and validates row counts, digests, and foreign keys):
+   ```bash
+   python scripts/migrate_sqlite_to_mysql.py --source-sqlite instance/attendance.db --target-url "$TARGET_DATABASE_URL"
+   ```
+4. **Configure Vercel Environment Variables** (`DATABASE_URL`, `SECRET_KEY`, `BIOMETRIC_ENCRYPTION_KEY` from your existing `instance/.biometric.key`, `MYSQL_SSL=true`, `SESSION_COOKIE_SECURE=true`, and optionally `BLOB_READ_WRITE_TOKEN` for persistent student photo uploads and `TZ=Asia/Kathmandu`).
+5. **Deploy on Vercel** using `[tool.vercel] entrypoint = "run:app"` in `pyproject.toml`.
