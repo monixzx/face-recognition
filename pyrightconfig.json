@@ -1,0 +1,19 @@
+{
+  "venvPath": ".",
+  "venv": "venv",
+  "pythonVersion": "3.13",
+  "pythonPlatform": "Windows",
+  "include": [
+    "app",
+    "config.py",
+    "run.py",
+    "scripts",
+    "tests"
+  ],
+  "exclude": [
+    "venv",
+    ".venv",
+    "**/__pycache__"
+  ],
+  "reportMissingModuleSource": "none"
+}

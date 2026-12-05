@@ -82,7 +82,9 @@
           <th>Student ID</th>
           <th>Student Name</th>
           <th>Section</th>
-          <th>Check-in Time</th>
+          <th>Check-in</th>
+          <th>Check-out</th>
+          <th>Duration</th>
           <th>Status</th>
           <th>Verification</th>
           <th>Remarks</th>
@@ -96,11 +98,15 @@
           <td class="fw-semibold">{{ r.student_name }}</td>
           <td>Section {{ r.section_name }}</td>
           <td>{{ r.check_in_time }}</td>
+          <td>{{ r.check_out_time }}</td>
+          <td class="small text-nowrap">{{ r.total_duration }}</td>
           <td>
             {% if r.status == 'Present' %}
               <span class="badge badge-soft-success">Present</span>
             {% elif r.status == 'Late' %}
               <span class="badge badge-soft-warning">Late</span>
+            {% elif r.status == 'Excused' %}
+              <span class="badge badge-soft-primary">Excused</span>
             {% else %}
               <span class="badge badge-soft-danger">Absent</span>
             {% endif %}
@@ -110,7 +116,7 @@
         </tr>
         {% else %}
         <tr>
-          <td colspan="8" class="text-center text-muted py-4">No attendance records recorded for this class on {{ analytics.target_date }}.</td>
+          <td colspan="10" class="text-center text-muted py-4">No attendance records recorded for this class on {{ analytics.target_date }}.</td>
         </tr>
         {% endfor %}
       </tbody>

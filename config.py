@@ -259,6 +259,8 @@ class Config:
         os.environ.get("FACE_CONFIDENCE_REVIEW_THRESHOLD", "0.58")
     )
     LATE_ARRIVAL_CUTOFF_TIME = os.environ.get("LATE_ARRIVAL_CUTOFF_TIME", "09:15")
+    APP_TIMEZONE = os.environ.get("APP_TIMEZONE", "Asia/Kathmandu")
+    STANDARD_SECTIONS = ("A", "B", "C")
     DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "1095"))
 
     # CSRF

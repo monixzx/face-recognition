@@ -39,6 +39,22 @@
           <label class="form-label small fw-semibold">Temporary Password * (min 8 chars)</label>
           <input type="password" name="password" class="form-control form-control-sm" minlength="8" required>
         </div>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Assigned Classes &amp; Sections</label>
+          <div class="border rounded p-2 bg-light" style="max-height: 185px; overflow-y: auto;">
+            {% for sec in available_sections %}
+              <div class="form-check">
+                <input class="form-check-input" type="checkbox" name="assigned_section_ids" value="{{ sec.id }}" id="createSec{{ sec.id }}">
+                <label class="form-check-label small" for="createSec{{ sec.id }}">
+                  {{ sec.school_class.name }} &ndash; Section {{ sec.name }}
+                </label>
+              </div>
+            {% else %}
+              <div class="small text-muted">No active sections available.</div>
+            {% endfor %}
+          </div>
+          <div class="form-text">Teachers can only access classes and sections assigned here.</div>
+        </div>
         <div class="form-check mb-3">
           <input class="form-check-input" type="checkbox" id="canRegCreate" name="can_register_students">
           <label class="form-check-label small" for="canRegCreate">
@@ -59,7 +75,7 @@
             <tr>
               <th>Emp. ID</th>
               <th>Name &amp; Username</th>
-              <th>Department</th>
+              <th>Assigned Classes</th>
               <th>Student Reg. Auth</th>
               <th>Status</th>
               <th class="text-end">Actions</th>
@@ -67,13 +83,26 @@
           </thead>
           <tbody>
             {% for t in teachers %}
+            {% set assigned_labels = teacher_assignment_labels.get(t.id, []) %}
+            {% set assigned_ids = teacher_section_map.get(t.id, []) %}
             <tr>
               <td><code>{{ t.employee_id }}</code></td>
               <td>
                 <div class="fw-semibold">{{ t.full_name }}</div>
                 <small class="text-muted">@{{ t.username }} &bull; {{ t.email }}</small>
+                {% if t.department %}<div><small class="text-muted">{{ t.department }}</small></div>{% endif %}
               </td>
-              <td class="small">{{ t.department or '-' }}</td>
+              <td class="small">
+                {% if assigned_labels %}
+                  <div class="d-flex flex-wrap gap-1">
+                    {% for lbl in assigned_labels %}
+                      <span class="badge badge-soft-secondary">{{ lbl }}</span>
+                    {% endfor %}
+                  </div>
+                {% else %}
+                  <span class="badge badge-soft-danger">No Sections Assigned</span>
+                {% endif %}
+              </td>
               <td>
                 {% if t.can_register_students %}
                   <span class="badge badge-soft-primary">Authorized</span>
@@ -103,7 +132,7 @@
 
             <!-- Edit Teacher Modal -->
             <div class="modal fade" id="editTeacherModal{{ t.id }}" tabindex="-1" aria-hidden="true">
-              <div class="modal-dialog">
+              <div class="modal-dialog modal-dialog-scrollable">
                 <div class="modal-content">
                   <form method="post" action="{{ url_for('admin.edit_teacher', teacher_id=t.id) }}">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -134,9 +163,24 @@
                         <label class="form-label small fw-semibold">Reset Password (optional)</label>
                         <input type="password" name="new_password" class="form-control form-control-sm" minlength="8" placeholder="Leave blank to keep unchanged">
                       </div>
-                      <div class="form-check mt-3">
+                      <div class="mb-3 mt-2">
+                        <label class="form-label small fw-semibold">Assigned Classes &amp; Sections</label>
+                        <div class="border rounded p-2 bg-light" style="max-height: 185px; overflow-y: auto;">
+                          {% for sec in available_sections %}
+                            <div class="form-check">
+                              <input class="form-check-input" type="checkbox" name="assigned_section_ids" value="{{ sec.id }}" id="editSec{{ t.id }}_{{ sec.id }}" {% if sec.id in assigned_ids %}checked{% endif %}>
+                              <label class="form-check-label small" for="editSec{{ t.id }}_{{ sec.id }}">
+                                {{ sec.school_class.name }} &ndash; Section {{ sec.name }}
+                              </label>
+                            </div>
+                          {% else %}
+                            <div class="small text-muted">No active sections available.</div>
+                          {% endfor %}
+                        </div>
+                      </div>
+                      <div class="form-check mt-2">
                         <input class="form-check-input" type="checkbox" id="authReg{{ t.id }}" name="can_register_students" {% if t.can_register_students %}checked{% endif %}>
-                        <label class="form-check-label small" for="authReg{{ t.id }}">Authorize student registration</label>
+                        <label class="form-check-label small" for="authReg{{ t.id }}">Authorize to register/edit students</label>
                       </div>
                     </div>
                     <div class="modal-footer">

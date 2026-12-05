@@ -56,15 +56,22 @@ class FaceRecognitionService:
 
     def __init__(self) -> None:
         cv2_dir = Path(cv2.__file__).resolve().parent
-        cascade_path = str(cv2_dir / "data" / "haarcascade_frontalface_default.xml")
-        self._face_cascade = cv2.CascadeClassifier(cascade_path)
-        self._hog = cv2.HOGDescriptor(
-            _winSize=(128, 128),
-            _blockSize=(32, 32),
-            _blockStride=(16, 16),
-            _cellSize=(16, 16),
-            _nbins=9,
-        )
+        cascade_path = cv2_dir / "data" / "haarcascade_frontalface_default.xml"
+        if hasattr(cv2, "CascadeClassifier") and cascade_path.is_file():
+            self._face_cascade = cv2.CascadeClassifier(str(cascade_path))
+        else:
+            self._face_cascade = None
+
+        if hasattr(cv2, "HOGDescriptor"):
+            self._hog = cv2.HOGDescriptor(
+                _winSize=(128, 128),
+                _blockSize=(32, 32),
+                _blockStride=(16, 16),
+                _cellSize=(16, 16),
+                _nbins=9,
+            )
+        else:
+            self._hog = None
 
     @staticmethod
     def decode_image_data(image_payload: str | bytes) -> Optional[np.ndarray]:
@@ -129,7 +136,10 @@ class FaceRecognitionService:
         lbp_vec = self._compute_lbp_grid_hist(smooth_face)
 
         # 2) HOG structural gradient descriptor
-        hog_vec = np.asarray(self._hog.compute(smooth_face), dtype=np.float32).ravel()
+        if self._hog is not None:
+            hog_vec = np.asarray(self._hog.compute(smooth_face), dtype=np.float32).ravel()
+        else:
+            hog_vec = self._compute_numpy_hog(smooth_face)
         hog_vec = hog_vec / (np.linalg.norm(hog_vec) + 1e-6)
 
         # 3) Zero-mean downsampled appearance descriptor (16x16 = 256 dims)
@@ -190,13 +200,43 @@ class FaceRecognitionService:
             bbox=bbox,
         )
 
+    @staticmethod
+    def _compute_numpy_hog(gray_face: np.ndarray) -> np.ndarray:
+        """Pure OpenCV/NumPy HOG fallback when cv2.HOGDescriptor is unavailable."""
+        gx = cv2.Sobel(gray_face, cv2.CV_32F, 1, 0, ksize=1)
+        gy = cv2.Sobel(gray_face, cv2.CV_32F, 0, 1, ksize=1)
+        mag, ang = cv2.cartToPolar(gx, gy, angleInDegrees=True)
+        ang = np.mod(ang, 180.0)
+        cell_size = 16
+        nbins = 9
+        bin_width = 180.0 / nbins
+        bin_idx = np.clip((ang / bin_width).astype(np.int32), 0, nbins - 1)
+        gy_cells = gray_face.shape[0] // cell_size
+        gx_cells = gray_face.shape[1] // cell_size
+        cell_hists = np.zeros((gy_cells, gx_cells, nbins), dtype=np.float32)
+        for cy in range(gy_cells):
+            for cx in range(gx_cells):
+                m = mag[cy * cell_size:(cy + 1) * cell_size, cx * cell_size:(cx + 1) * cell_size].ravel()
+                b = bin_idx[cy * cell_size:(cy + 1) * cell_size, cx * cell_size:(cx + 1) * cell_size].ravel()
+                cell_hists[cy, cx] = np.bincount(b, weights=m, minlength=nbins)
+        blocks = []
+        for by in range(gy_cells - 1):
+            for bx in range(gx_cells - 1):
+                blk = cell_hists[by:by + 2, bx:bx + 2].ravel()
+                blocks.append(blk / (np.linalg.norm(blk) + 1e-6))
+        return np.concatenate(blocks).astype(np.float32)
+
     def detect_single_face(self, image_bgr: Optional[np.ndarray]) -> FaceDetectionResult:
         """Verify image contains exactly one clear detectable face and return embedding."""
         if image_bgr is None or image_bgr.size == 0:
             return FaceDetectionResult(ok=False, message="Invalid or unreadable camera frame.")
 
-        if self._face_cascade.empty():
-            return FaceDetectionResult(ok=False, message="OpenCV face detector failed to initialize.")
+        if self._face_cascade is None or self._face_cascade.empty():
+            return FaceDetectionResult(
+                ok=False,
+                face_count=0,
+                message="No face detected (OpenCV Haar cascade detector is unavailable in this runtime).",
+            )
 
         gray = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2GRAY)
         # Equalize lightly to improve detection under classroom lighting
@@ -235,8 +275,8 @@ class FaceRecognitionService:
         if image_bgr is None or image_bgr.size == 0:
             return False, "Invalid or unreadable camera frame.", []
 
-        if self._face_cascade.empty():
-            return False, "OpenCV face detector failed to initialize.", []
+        if self._face_cascade is None or self._face_cascade.empty():
+            return False, "No faces detected (OpenCV Haar cascade detector is unavailable in this runtime).", []
 
         gray = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2GRAY)
         gray_eq = cv2.equalizeHist(gray)

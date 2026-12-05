@@ -38,6 +38,7 @@ from app.security import (
 )
 from app.services.attendance_service import (
     VALID_ATTENDANCE_STATUSES,
+    checkout_student_attendance,
     close_daily_session,
     get_available_session_dates,
     get_class_detail_analytics,
@@ -55,6 +56,7 @@ from app.services.export_service import (
     query_attendance_records,
 )
 from app.services.face_service import face_service
+from app.timezone import get_app_today
 
 attendance_bp = Blueprint("attendance", __name__, url_prefix="/attendance")
 
@@ -75,29 +77,65 @@ def _get_scoped_classes_and_sections(academic_session_id: int | None = None):
             classes_q = classes_q.filter(SchoolClass.id == -1)
     classes = classes_q.order_by(SchoolClass.numeric_level.asc(), SchoolClass.name.asc()).all()
 
-    sections_q = Section.query.filter_by(is_active=True)
+    sections_q = (
+        Section.query.join(SchoolClass, Section.class_id == SchoolClass.id)
+        .filter(Section.is_active.is_(True), SchoolClass.is_active.is_(True))
+    )
+    if eff_sess_id:
+        sections_q = sections_q.filter(SchoolClass.academic_session_id == eff_sess_id)
     if not unrestricted:
         if permitted_sections:
             sections_q = sections_q.filter(Section.id.in_(permitted_sections))
         else:
             sections_q = sections_q.filter(Section.id == -1)
-    sections = sections_q.order_by(Section.class_id.asc(), Section.name.asc()).all()
+    sections = sections_q.order_by(SchoolClass.numeric_level.asc(), Section.class_id.asc(), Section.name.asc()).all()
     return classes, sections
+
+
+def _parse_optional_time(raw_time: str | None) -> tuple[bool, time | None]:
+    """Parse optional HH:MM or HH:MM:SS time string."""
+    cleaned = (raw_time or "").strip()
+    if not cleaned:
+        return True, None
+    try:
+        parts = [int(p) for p in cleaned.split(":")]
+        if len(parts) == 2:
+            return True, time(parts[0], parts[1], 0)
+        if len(parts) == 3:
+            return True, time(parts[0], parts[1], parts[2])
+    except (ValueError, TypeError):
+        pass
+    return False, None
 
 
 @attendance_bp.route("/live")
 @staff_required
 def live():
     """Render live automatic webcam attendance & manual fallback page."""
+    req_class_id = request.args.get("class_id", type=int)
+    req_section_id = request.args.get("section_id", type=int)
+    if (req_class_id or req_section_id) and not can_access_class_section(
+        class_id=req_class_id, section_id=req_section_id
+    ):
+        abort(403)
+
     classes, sections = _get_scoped_classes_and_sections()
 
-    selected_class_id = request.args.get("class_id", type=int) or (classes[0].id if classes else None)
-    selected_section_id = request.args.get("section_id", type=int)
+    selected_class_id = req_class_id or (classes[0].id if classes else None)
+    selected_section_id = req_section_id
     if not selected_section_id and selected_class_id:
         first_sec = next((s for s in sections if s.class_id == selected_class_id), None)
         selected_section_id = first_sec.id if first_sec else None
 
-    today_str = request.args.get("date") or date.today().isoformat()
+    raw_date = (request.args.get("date") or "").strip()
+    today_date = get_app_today()
+    if raw_date:
+        try:
+            today_str = date.fromisoformat(raw_date).isoformat()
+        except ValueError:
+            today_str = today_date.isoformat()
+    else:
+        today_str = today_date.isoformat()
 
     return render_template(
         "attendance/live.html",
@@ -117,7 +155,7 @@ def api_roster():
     """Return class/section roster and current day attendance status as JSON."""
     class_id = request.args.get("class_id", type=int)
     section_id = request.args.get("section_id", type=int)
-    date_str = request.args.get("date") or date.today().isoformat()
+    date_str = request.args.get("date") or get_app_today().isoformat()
 
     if not class_id or not section_id:
         return jsonify({"ok": False, "message": "Class and Section are required."}), 400
@@ -163,6 +201,10 @@ def api_roster():
             "alternative_only": st.alternative_attendance_only,
             "status": rec.status if rec else "Unmarked",
             "check_in_time": rec.check_in_time.strftime("%H:%M:%S") if rec and rec.check_in_time else "-",
+            "check_out_time": rec.check_out_time.strftime("%H:%M:%S") if rec and rec.check_out_time else "-",
+            "total_duration": rec.formatted_duration if rec else "-",
+            "checked_out": bool(rec and rec.check_out_time is not None),
+            "can_checkout": bool(rec and rec.check_in_time is not None and rec.check_out_time is None and rec.status in ("Present", "Late")),
             "verification_method": rec.verification_method if rec else None,
             "confidence_score": rec.confidence_score if rec else None,
         })
@@ -194,7 +236,7 @@ def api_recognize():
     if not can_access_class_section(class_id=class_id, section_id=section_id):
         return jsonify({"ok": False, "status": "error", "message": "You are not authorized for this Class and Section."}), 403
 
-    date_str = data.get("date") or date.today().isoformat()
+    date_str = data.get("date") or get_app_today().isoformat()
     try:
         att_date = date.fromisoformat(date_str)
     except ValueError:
@@ -260,9 +302,11 @@ def api_recognize():
         face_results = []
         marked_count = 0
         already_marked_count = 0
+        already_checked_out_count = 0
         needs_verification_count = 0
         unrecognized_count = 0
         marked_names: list[str] = []
+        already_checked_in_students: list[dict] = []
 
         for item in multi_res.results:
             bbox_list = list(item.bbox) if item.bbox else None
@@ -288,20 +332,43 @@ def api_recognize():
                 )
                 att_status = rec.status if rec else None
                 check_in = rec.check_in_time.strftime("%H:%M:%S") if rec and rec.check_in_time else "-"
+                check_out = rec.check_out_time.strftime("%H:%M:%S") if rec and rec.check_out_time else "-"
+                duration = rec.formatted_duration if rec else "-"
+                is_checked_out = bool(rec and rec.check_out_time is not None)
+                can_checkout = bool(rec and rec.check_in_time is not None and not is_checked_out and rec.status in ("Present", "Late"))
+
                 if marked:
                     marked_count += 1
+                    item_status = "marked"
                     marked_names.append(f"{student.full_name} ({att_status or 'Present'})")
+                elif is_checked_out:
+                    already_marked_count += 1
+                    already_checked_out_count += 1
+                    item_status = "already_checked_out"
                 else:
                     already_marked_count += 1
+                    item_status = "already_marked"
+                    already_checked_in_students.append({
+                        "student_pk": student.id,
+                        "student_id": student.student_id,
+                        "student_name": student.full_name,
+                        "attendance_status": att_status,
+                        "check_in_time": check_in,
+                        "can_checkout": can_checkout,
+                    })
 
                 face_results.append({
-                    "status": "marked" if marked else "already_marked",
+                    "status": item_status,
                     "message": msg,
                     "student_pk": student.id,
                     "student_id": student.student_id,
                     "student_name": student.full_name,
                     "attendance_status": att_status,
                     "check_in_time": check_in,
+                    "check_out_time": check_out,
+                    "total_duration": duration,
+                    "checked_out": is_checked_out,
+                    "can_checkout": can_checkout,
                     "confidence": item.confidence,
                     "bbox": bbox_list,
                 })
@@ -327,7 +394,7 @@ def api_recognize():
 
         summary_parts: list[str] = []
         if marked_count:
-            summary_parts.append(f"{marked_count} marked")
+            summary_parts.append(f"{marked_count} checked in")
         if already_marked_count:
             summary_parts.append(f"{already_marked_count} already marked")
         if needs_verification_count:
@@ -338,6 +405,8 @@ def api_recognize():
         overall_status = (
             "marked"
             if marked_count > 0
+            else "already_checked_out"
+            if already_checked_out_count > 0 and already_checked_out_count == already_marked_count
             else "already_marked"
             if already_marked_count > 0
             else "needs_verification"
@@ -354,9 +423,11 @@ def api_recognize():
             "face_count": multi_res.face_count,
             "marked_count": marked_count,
             "already_marked_count": already_marked_count,
+            "already_checked_out_count": already_checked_out_count,
             "needs_verification_count": needs_verification_count,
             "unrecognized_count": unrecognized_count,
             "marked_students": marked_names,
+            "already_checked_in_students": already_checked_in_students,
             "results": face_results,
         })
 
@@ -378,15 +449,22 @@ def api_recognize():
             verification_method="face_auto",
             confidence_score=match.confidence,
         )
+        is_checked_out = bool(rec and rec.check_out_time is not None)
+        can_checkout = bool(rec and rec.check_in_time is not None and not is_checked_out and rec.status in ("Present", "Late"))
+        resp_status = "marked" if marked else ("already_checked_out" if is_checked_out else "already_marked")
         return jsonify({
             "ok": True,
-            "status": "marked" if marked else "already_marked",
+            "status": resp_status,
             "message": msg,
             "student_pk": student.id,
             "student_id": student.student_id,
             "student_name": student.full_name,
             "attendance_status": rec.status if rec else None,
             "check_in_time": rec.check_in_time.strftime("%H:%M:%S") if rec and rec.check_in_time else "-",
+            "check_out_time": rec.check_out_time.strftime("%H:%M:%S") if rec and rec.check_out_time else "-",
+            "total_duration": rec.formatted_duration if rec else "-",
+            "checked_out": is_checked_out,
+            "can_checkout": can_checkout,
             "confidence": match.confidence,
             "bbox": list(match.bbox) if match.bbox else None,
         })
@@ -412,6 +490,62 @@ def api_recognize():
     })
 
 
+@attendance_bp.route("/api/checkout", methods=["POST"])
+@staff_required
+def api_checkout():
+    """Record student Check-Out timestamp on an existing checked-in attendance record."""
+    data = request.get_json(silent=True) or {}
+    raw_student_pk = data.get("student_pk")
+    if raw_student_pk is None:
+        return jsonify({"ok": False, "message": "Invalid student selection."}), 400
+    try:
+        student_pk = int(raw_student_pk)
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "message": "Invalid student selection."}), 400
+
+    date_str = (data.get("date") or "").strip() or get_app_today().isoformat()
+    try:
+        att_date = date.fromisoformat(date_str)
+    except ValueError:
+        return jsonify({"ok": False, "message": "Invalid attendance date."}), 400
+
+    out_ok, parsed_checkout = _parse_optional_time(data.get("check_out_time"))
+    if not out_ok:
+        return jsonify({"ok": False, "message": "Invalid check-out time format (expected HH:MM or HH:MM:SS)."}), 400
+
+    remarks = (data.get("remarks") or "").strip()[:255] or None
+
+    student = db.session.get(Student, student_pk)
+    if student is None:
+        return jsonify({"ok": False, "message": "Student not found."}), 404
+
+    if not can_access_class_section(class_id=student.class_id, section_id=student.section_id):
+        return jsonify({"ok": False, "message": "You are not authorized for this student's Class/Section."}), 403
+
+    ok, msg, rec, err_code = checkout_student_attendance(
+        student=student,
+        att_date=att_date,
+        actor_role=current_user.role,
+        actor_name=current_user.full_name,
+        explicit_check_out_time=parsed_checkout,
+        remarks=remarks,
+    )
+    status_code = 200 if ok else (409 if err_code == "already_checked_out" else 400)
+    return jsonify({
+        "ok": ok,
+        "status": "checked_out" if ok else err_code,
+        "message": msg,
+        "student_pk": student.id,
+        "student_id": student.student_id,
+        "student_name": student.full_name,
+        "attendance_status": rec.status if rec else None,
+        "check_in_time": rec.check_in_time.strftime("%H:%M:%S") if rec and rec.check_in_time else "-",
+        "check_out_time": rec.check_out_time.strftime("%H:%M:%S") if rec and rec.check_out_time else "-",
+        "total_duration": rec.formatted_duration if rec else "-",
+        "checked_out": bool(rec and rec.check_out_time is not None),
+    }), status_code
+
+
 @attendance_bp.route("/api/manual", methods=["POST"])
 @staff_required
 def api_manual():
@@ -429,7 +563,7 @@ def api_manual():
     if status not in VALID_ATTENDANCE_STATUSES:
         return jsonify({"ok": False, "message": "Status must be Present, Absent, Late, or Excused."}), 400
 
-    date_str = data.get("date") or date.today().isoformat()
+    date_str = data.get("date") or get_app_today().isoformat()
     try:
         att_date = date.fromisoformat(date_str)
     except ValueError:
@@ -439,19 +573,13 @@ def api_manual():
     if method not in ("manual_entry", "manual_corrected", "face_manual_verified"):
         method = "manual_entry"
 
-    raw_checkin = (data.get("check_in_time") or "").strip()
-    parsed_checkin: time | None = None
-    if raw_checkin:
-        try:
-            parts = [int(p) for p in raw_checkin.split(":")]
-            if len(parts) == 2:
-                parsed_checkin = time(parts[0], parts[1], 0)
-            elif len(parts) == 3:
-                parsed_checkin = time(parts[0], parts[1], parts[2])
-            else:
-                raise ValueError("Invalid time")
-        except (ValueError, TypeError):
-            return jsonify({"ok": False, "message": "Invalid check-in time format (expected HH:MM or HH:MM:SS)."}), 400
+    in_ok, parsed_checkin = _parse_optional_time(data.get("check_in_time"))
+    if not in_ok:
+        return jsonify({"ok": False, "message": "Invalid check-in time format (expected HH:MM or HH:MM:SS)."}), 400
+
+    out_ok, parsed_checkout = _parse_optional_time(data.get("check_out_time"))
+    if not out_ok:
+        return jsonify({"ok": False, "message": "Invalid check-out time format (expected HH:MM or HH:MM:SS)."}), 400
 
     confidence = data.get("confidence_score")
     parsed_confidence: float | None = None
@@ -479,6 +607,7 @@ def api_manual():
         explicit_status=status,
         confidence_score=parsed_confidence,
         explicit_check_in_time=parsed_checkin,
+        explicit_check_out_time=parsed_checkout,
         remarks=remarks,
         allow_update=allow_update,
     )
@@ -489,6 +618,8 @@ def api_manual():
         "student_name": student.full_name,
         "attendance_status": rec.status if rec else None,
         "check_in_time": rec.check_in_time.strftime("%H:%M:%S") if rec and rec.check_in_time else "-",
+        "check_out_time": rec.check_out_time.strftime("%H:%M:%S") if rec and rec.check_out_time else "-",
+        "total_duration": rec.formatted_duration if rec else "-",
         "verification_method": rec.verification_method if rec else None,
     }), (200 if ok else 400)
 
@@ -499,7 +630,7 @@ def close_session():
     """Close daily class/section attendance session and mark unmarked students Absent."""
     class_id = request.form.get("class_id", type=int)
     section_id = request.form.get("section_id", type=int)
-    date_str = request.form.get("date") or date.today().isoformat()
+    date_str = request.form.get("date") or get_app_today().isoformat()
 
     if not class_id or not section_id:
         flash("Select a Class and Section before closing the attendance session.", "warning")
@@ -546,11 +677,17 @@ def _extract_report_filters() -> dict[str, str]:
 
 
 def _enforce_report_filter_scope(filters: dict[str, str]) -> None:
-    """Abort with 403 if a scoped teacher explicitly requests an unauthorized class/section."""
+    """Abort with 403 if a scoped teacher explicitly requests an unauthorized class/section/session."""
     cid = int(filters["class_id"]) if filters["class_id"].isdigit() else None
     sid = int(filters["section_id"]) if filters["section_id"].isdigit() else None
     if not can_access_class_section(class_id=cid, section_id=sid):
         abort(403)
+    if filters["attendance_session_id"].isdigit():
+        att_sess = db.session.get(AttendanceSession, int(filters["attendance_session_id"]))
+        if att_sess is not None and not can_access_class_section(
+            class_id=att_sess.class_id, section_id=att_sess.section_id
+        ):
+            abort(403)
 
 
 @attendance_bp.route("/reports")
@@ -607,15 +744,16 @@ def export_csv():
             if cleaned:
                 class_label = cleaned
 
+    today_iso = get_app_today().isoformat()
     record_audit(
         action="ATTENDANCE_CSV_EXPORTED",
         target_type="AttendanceReport",
-        target_id=date.today().isoformat(),
+        target_id=today_iso,
         details=f"Exported {len(records)} attendance rows ({class_label}) to CSV.",
     )
     db.session.commit()
 
-    filename = f"SRRLSS_Attendance_{class_label}_{date.today().isoformat()}.csv"
+    filename = f"SRRLSS_Attendance_{class_label}_{today_iso}.csv"
     return Response(
         csv_bytes,
         mimetype="text/csv; charset=utf-8",
@@ -744,8 +882,14 @@ def sessions():
     )
 
     academic_session_id = request.args.get("academic_session_id", type=int)
-    if academic_session_id is None and current_session is not None and "academic_session_id" not in request.args:
+    academic_session_explicit = "academic_session_id" in request.args
+    if academic_session_id is None and current_session is not None and not academic_session_explicit:
         academic_session_id = current_session.id
+    academic_session_param = (
+        str(academic_session_id)
+        if academic_session_id is not None
+        else ("" if academic_session_explicit else None)
+    )
 
     class_id = request.args.get("class_id", type=int)
     section_id = request.args.get("section_id", type=int)
@@ -764,20 +908,27 @@ def sessions():
         section_id=section_id,
     )
 
-    today = date.today()
+    today = get_app_today()
     selected_date = today
     if date_str:
         try:
-            selected_date = date.fromisoformat(date_str)
+            parsed_date = date.fromisoformat(date_str)
+            if parsed_date > today:
+                selected_date = today
+                flash("Future dates cannot be viewed in Daily Attendance; showing today's date.", "warning")
+            else:
+                selected_date = parsed_date
         except ValueError:
             flash("Invalid session date filter; showing today's date.", "warning")
     elif available_dates and today.isoformat() not in available_dates:
         # Show the most relevant available attendance date if today has no sessions yet
-        selected_date = date.fromisoformat(available_dates[0])
+        latest_available = date.fromisoformat(available_dates[0])
+        selected_date = min(latest_available, today)
 
     selected_date_str = selected_date.isoformat()
     prev_date_str = (selected_date - timedelta(days=1)).isoformat()
-    next_date_str = (selected_date + timedelta(days=1)).isoformat()
+    can_go_next = selected_date < today
+    next_date_str = (selected_date + timedelta(days=1)).isoformat() if can_go_next else today.isoformat()
 
     sessions_list = list_attendance_sessions(
         academic_session_id=academic_session_id,
@@ -811,6 +962,8 @@ def sessions():
         selected_date=selected_date_str,
         prev_date=prev_date_str,
         next_date=next_date_str,
+        can_go_next=can_go_next,
+        is_today=(selected_date == today),
         today_iso=today.isoformat(),
         academic_sessions=academic_sessions,
         classes=classes,
@@ -818,6 +971,7 @@ def sessions():
         default_cutoff=current_app.config.get("LATE_ARRIVAL_CUTOFF_TIME", "09:15"),
         filters={
             "academic_session_id": academic_session_id,
+            "academic_session_param": academic_session_param,
             "class_id": class_id,
             "section_id": section_id,
             "date": selected_date_str,
@@ -834,7 +988,7 @@ def open_session():
     """Open a new daily attendance session while preventing duplicates."""
     class_id = request.form.get("class_id", type=int)
     section_id = request.form.get("section_id", type=int)
-    date_str = (request.form.get("date") or date.today().isoformat()).strip()
+    date_str = (request.form.get("date") or get_app_today().isoformat()).strip()
     cutoff = (request.form.get("late_cutoff_time") or "").strip() or None
 
     if not class_id or not section_id:
@@ -859,7 +1013,14 @@ def open_session():
         late_cutoff_time=cutoff,
     )
     flash(msg, "success" if ok else "warning")
-    return redirect(url_for("attendance.sessions"))
+    return redirect(
+        url_for(
+            "attendance.sessions",
+            date=att_date.isoformat(),
+            class_id=class_id,
+            section_id=section_id,
+        )
+    )
 
 
 @attendance_bp.route("/sessions/<int:session_id>")
@@ -922,11 +1083,11 @@ def class_overview():
     academic_session_id = request.args.get("academic_session_id", type=int) or (
         current_session.id if current_session else None
     )
-    date_str = (request.args.get("date") or date.today().isoformat()).strip()
+    date_str = (request.args.get("date") or get_app_today().isoformat()).strip()
     try:
         target_date = date.fromisoformat(date_str)
     except ValueError:
-        target_date = date.today()
+        target_date = get_app_today()
         date_str = target_date.isoformat()
 
     overview = get_class_wise_overview(
@@ -952,11 +1113,11 @@ def class_detail(class_id: int):
     if not can_access_class_section(class_id=class_id):
         abort(403)
 
-    date_str = (request.args.get("date") or date.today().isoformat()).strip()
+    date_str = (request.args.get("date") or get_app_today().isoformat()).strip()
     try:
         target_date = date.fromisoformat(date_str)
     except ValueError:
-        target_date = date.today()
+        target_date = get_app_today()
 
     analytics = get_class_detail_analytics(class_id=class_id, target_date=target_date)
     if analytics is None:
@@ -974,11 +1135,11 @@ def api_class_detail(class_id: int):
     if not can_access_class_section(class_id=class_id):
         return jsonify({"ok": False, "message": "Unauthorized class access."}), 403
 
-    date_str = (request.args.get("date") or date.today().isoformat()).strip()
+    date_str = (request.args.get("date") or get_app_today().isoformat()).strip()
     try:
         target_date = date.fromisoformat(date_str)
     except ValueError:
-        target_date = date.today()
+        target_date = get_app_today()
 
     analytics = get_class_detail_analytics(class_id=class_id, target_date=target_date)
     if analytics is None:

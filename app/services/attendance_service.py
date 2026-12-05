@@ -23,6 +23,7 @@ from app.models import (
     Teacher,
 )
 from app.security import get_permitted_class_section_scope, record_audit
+from app.timezone import get_app_now, get_app_today
 
 VALID_ATTENDANCE_STATUSES = ("Present", "Absent", "Late", "Excused")
 
@@ -105,6 +106,7 @@ def mark_student_attendance(
     confidence_score: Optional[float] = None,
     check_in_dt: Optional[datetime] = None,
     explicit_check_in_time: Optional[time] = None,
+    explicit_check_out_time: Optional[time] = None,
     remarks: Optional[str] = None,
     allow_update: bool = False,
 ) -> Tuple[bool, str, Optional[Attendance]]:
@@ -122,13 +124,19 @@ def mark_student_attendance(
     ).first()
 
     if existing and not allow_update:
+        if existing.check_out_time is not None:
+            return (
+                False,
+                f"Attendance Session Completed — {student.full_name} ({student.student_id}) has already checked in and checked out today.",
+                existing,
+            )
         return (
             False,
-            f"Duplicate prevented: {student.full_name} ({student.student_id}) is already marked {existing.status} for {att_date.isoformat()}.",
+            "Attendance Already Marked — This student has already checked in today.",
             existing,
         )
 
-    now_local = check_in_dt or datetime.now()
+    now_local = check_in_dt or get_app_now()
     now_time = now_local.time().replace(microsecond=0)
 
     daily_session = get_or_create_daily_session(
@@ -155,15 +163,36 @@ def mark_student_attendance(
     if existing and allow_update:
         prev_status = existing.status
         prev_time = existing.check_in_time.strftime("%H:%M:%S") if existing.check_in_time else "-"
+        prev_out = existing.check_out_time.strftime("%H:%M:%S") if existing.check_out_time else "-"
         prev_method = existing.verification_method
 
+        next_check_in = None if status in ("Absent", "Excused") else (
+            explicit_check_in_time.replace(microsecond=0)
+            if explicit_check_in_time is not None
+            else (existing.check_in_time or final_time)
+        )
+        next_check_out = None if status in ("Absent", "Excused") else (
+            explicit_check_out_time.replace(microsecond=0)
+            if explicit_check_out_time is not None
+            else existing.check_out_time
+        )
+
+        if next_check_in is not None and next_check_out is not None and next_check_out < next_check_in:
+            return (
+                False,
+                "Check-Out time cannot be earlier than Check-In time.",
+                existing,
+            )
+
         existing.status = status
+        existing.check_in_time = next_check_in
+        existing.check_out_time = next_check_out
         if status in ("Absent", "Excused"):
-            existing.check_in_time = None
-        elif explicit_check_in_time is not None:
-            existing.check_in_time = explicit_check_in_time.replace(microsecond=0)
-        elif existing.check_in_time is None:
-            existing.check_in_time = final_time
+            existing.check_out_by_role = None
+            existing.check_out_by_name = None
+        elif explicit_check_out_time is not None:
+            existing.check_out_by_role = actor_role
+            existing.check_out_by_name = actor_name
 
         new_method = verification_method
         if verification_method == "manual_entry" and prev_method in (
@@ -183,6 +212,7 @@ def mark_student_attendance(
             existing.remarks = cleaned_remarks
 
         new_time = existing.check_in_time.strftime("%H:%M:%S") if existing.check_in_time else "-"
+        new_out = existing.check_out_time.strftime("%H:%M:%S") if existing.check_out_time else "-"
         reason_text = cleaned_remarks or "Manual teacher/admin update"
         record_audit(
             action="ATTENDANCE_MANUAL_CORRECTION",
@@ -191,11 +221,17 @@ def mark_student_attendance(
             details=(
                 f"Student {student.student_id} ({student.full_name}) on {att_date.isoformat()}: "
                 f"status {prev_status} -> {status}; check_in {prev_time} -> {new_time}; "
-                f"method {prev_method} -> {new_method}; reason: {reason_text}"
+                f"check_out {prev_out} -> {new_out}; method {prev_method} -> {new_method}; reason: {reason_text}"
             ),
         )
         db.session.commit()
         return True, f"Updated {student.full_name} ({student.student_id}) to {status}.", existing
+
+    final_out_time = None
+    if status not in ("Absent", "Excused") and explicit_check_out_time is not None:
+        final_out_time = explicit_check_out_time.replace(microsecond=0)
+        if final_time is not None and final_out_time < final_time:
+            return False, "Check-Out time cannot be earlier than Check-In time.", None
 
     cleaned_remarks = (remarks or "").strip() or None
     record = Attendance(
@@ -209,30 +245,36 @@ def mark_student_attendance(
         attendance_session_id=daily_session.id,
         attendance_date=att_date,
         check_in_time=final_time,
+        check_out_time=final_out_time,
         status=status,
         verification_method=verification_method,
         confidence_score=confidence_score,
         marked_by_role=actor_role,
         marked_by_name=actor_name,
+        check_out_by_role=actor_role if final_out_time is not None else None,
+        check_out_by_name=actor_name if final_out_time is not None else None,
         remarks=cleaned_remarks,
     )
     try:
         db.session.add(record)
-        if verification_method in ("manual_corrected", "manual_entry") and cleaned_remarks:
-            record_audit(
-                action=(
-                    "ATTENDANCE_MANUAL_CORRECTION"
-                    if verification_method == "manual_corrected"
-                    else "ATTENDANCE_MANUAL_ENTRY"
-                ),
-                target_type="Attendance",
-                target_id=record.attendance_code,
-                details=(
-                    f"Student {student.student_id} ({student.full_name}) on {att_date.isoformat()}: "
-                    f"status Unmarked -> {status}; check_in -> {final_time.strftime('%H:%M:%S') if final_time else '-'}; "
-                    f"reason: {cleaned_remarks}"
-                ),
-            )
+        audit_action = (
+            "ATTENDANCE_MANUAL_CORRECTION"
+            if verification_method == "manual_corrected"
+            else "ATTENDANCE_MANUAL_ENTRY"
+            if verification_method in ("manual_entry", "face_manual_verified")
+            else "ATTENDANCE_CHECK_IN"
+        )
+        record_audit(
+            action=audit_action,
+            target_type="Attendance",
+            target_id=record.attendance_code,
+            details=(
+                f"Student {student.student_id} ({student.full_name}) on {att_date.isoformat()}: "
+                f"status Unmarked -> {status}; check_in -> {final_time.strftime('%H:%M:%S') if final_time else '-'}; "
+                f"method={verification_method}"
+                + (f"; reason: {cleaned_remarks}" if cleaned_remarks else "")
+            ),
+        )
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
@@ -243,11 +285,111 @@ def mark_student_attendance(
         ).first()
         return (
             False,
-            f"Duplicate prevented: {student.full_name} already has a record today.",
+            "Attendance Already Marked — This student has already checked in today.",
             existing,
         )
 
+    if verification_method == "face_auto":
+        return True, f"Check-In Successful — {student.full_name} ({student.student_id}) marked {status}.", record
     return True, f"{student.full_name} ({student.student_id}) marked {status}.", record
+
+
+def checkout_student_attendance(
+    student: Student,
+    att_date: date,
+    actor_role: str,
+    actor_name: str,
+    check_out_dt: Optional[datetime] = None,
+    explicit_check_out_time: Optional[time] = None,
+    remarks: Optional[str] = None,
+) -> Tuple[bool, str, Optional[Attendance], str]:
+    """
+    Record Check-Out timestamp on an existing checked-in Attendance record atomically.
+    Returns (ok, message, attendance_record, error_code).
+    """
+    if not student.is_active:
+        return False, f"Student {student.full_name} is inactive.", None, "inactive"
+
+    existing = Attendance.query.filter_by(
+        student_pk=student.id,
+        attendance_date=att_date,
+        academic_session_id=student.academic_session_id,
+    ).first()
+
+    if existing is None or existing.status in ("Absent", "Excused") or existing.check_in_time is None:
+        return (
+            False,
+            f"Cannot check out: {student.full_name} ({student.student_id}) has not checked in for {att_date.isoformat()}.",
+            existing,
+            "not_checked_in",
+        )
+
+    if existing.check_out_time is not None:
+        return (
+            False,
+            f"Check-Out already completed for {student.full_name} ({student.student_id}) at {existing.check_out_time.strftime('%H:%M:%S')}.",
+            existing,
+            "already_checked_out",
+        )
+
+    now_local = check_out_dt or get_app_now()
+    checkout_time = (
+        explicit_check_out_time.replace(microsecond=0)
+        if explicit_check_out_time is not None
+        else now_local.time().replace(microsecond=0)
+    )
+
+    if checkout_time < existing.check_in_time:
+        return (
+            False,
+            f"Check-Out time ({checkout_time.strftime('%H:%M:%S')}) cannot be earlier than Check-In time ({existing.check_in_time.strftime('%H:%M:%S')}).",
+            existing,
+            "invalid_time",
+        )
+
+    cleaned_remarks = (remarks or "").strip()[:255] or existing.remarks
+    updated_rows = (
+        db.session.query(Attendance)
+        .filter(
+            Attendance.id == existing.id,
+            Attendance.check_out_time.is_(None),
+        )
+        .update(
+            {
+                Attendance.check_out_time: checkout_time,
+                Attendance.check_out_by_role: actor_role,
+                Attendance.check_out_by_name: actor_name,
+                Attendance.remarks: cleaned_remarks,
+                Attendance.updated_at: datetime.now(timezone.utc).replace(tzinfo=None),
+            },
+            synchronize_session=False,
+        )
+    )
+    if updated_rows == 0:
+        db.session.rollback()
+        refreshed = db.session.get(Attendance, existing.id)
+        return (
+            False,
+            "Check-Out already completed for this student today.",
+            refreshed,
+            "already_checked_out",
+        )
+
+    db.session.expire(existing)
+    refreshed = db.session.get(Attendance, existing.id)
+    assert refreshed is not None
+    record_audit(
+        action="ATTENDANCE_CHECK_OUT",
+        target_type="Attendance",
+        target_id=refreshed.attendance_code,
+        details=(
+            f"Student {student.student_id} ({student.full_name}) checked out on {att_date.isoformat()}: "
+            f"check_in={refreshed.check_in_time.strftime('%H:%M:%S') if refreshed.check_in_time else '-'}, "
+            f"check_out={checkout_time.strftime('%H:%M:%S')}, duration={refreshed.formatted_duration}."
+        ),
+    )
+    db.session.commit()
+    return True, "Check-Out Successful — Attendance session completed.", refreshed, ""
 
 
 def close_daily_session(
@@ -666,6 +808,10 @@ def get_session_details(
             "section_name": sess.section.name if sess.section else "-",
             "status": st_status,
             "check_in_time": rec.check_in_time.strftime("%H:%M:%S") if rec and rec.check_in_time else "-",
+            "check_out_time": rec.check_out_time.strftime("%H:%M:%S") if rec and rec.check_out_time else "-",
+            "total_duration": rec.formatted_duration if rec else "-",
+            "checked_out": bool(rec and rec.check_out_time is not None),
+            "can_checkout": bool(rec and rec.check_in_time is not None and rec.check_out_time is None and rec.status in ("Present", "Late")),
             "verification_method": rec.verification_method if rec else None,
             "verification_label": _format_verification_label(rec.verification_method) if rec else "Not Recorded",
             "is_manual_corrected": bool(rec and rec.verification_method in ("manual_corrected", "manual_entry")),
@@ -794,6 +940,9 @@ def get_daily_attendance_roster(
             "section_name": st.section.name if st.section else "-",
             "status": st_status,
             "check_in_time": rec.check_in_time.strftime("%H:%M:%S") if rec and rec.check_in_time else "-",
+            "check_out_time": rec.check_out_time.strftime("%H:%M:%S") if rec and rec.check_out_time else "-",
+            "total_duration": rec.formatted_duration if rec else "-",
+            "checked_out": bool(rec and rec.check_out_time is not None),
             "verification_method": rec.verification_method if rec else None,
             "verification_label": _format_verification_label(rec.verification_method) if rec else "Not Recorded",
             "remarks": rec.remarks if rec and rec.remarks else "-",
@@ -843,7 +992,7 @@ def get_student_month_calendar(student: Student, year: int, month: int) -> Dict[
     rec_map = {r.attendance_date: r for r in records}
 
     cal = calendar.Calendar(firstweekday=6)  # Sunday first
-    today = date.today()
+    today = get_app_today()
     weeks: List[List[Dict[str, Any]]] = []
     for week_dates in cal.monthdatescalendar(safe_year, safe_month):
         row: List[Dict[str, Any]] = []
@@ -858,6 +1007,8 @@ def get_student_month_calendar(student: Student, year: int, month: int) -> Dict[
                 "status": rec.status if rec else None,
                 "attendance_code": rec.attendance_code if rec else None,
                 "check_in_time": rec.check_in_time.strftime("%H:%M:%S") if rec and rec.check_in_time else "-",
+                "check_out_time": rec.check_out_time.strftime("%H:%M:%S") if rec and rec.check_out_time else "-",
+                "total_duration": rec.formatted_duration if rec else "-",
                 "verification_method": rec.verification_method if rec else None,
                 "verification_label": _format_verification_label(rec.verification_method) if rec else "No Record",
                 "marked_by": rec.marked_by_name if rec else "-",
@@ -904,7 +1055,7 @@ def get_student_profile_data(
     per_page: int = 15,
 ) -> Dict[str, Any]:
     """Assemble student attendance summary, monthly calendar, paginated history, and audit trail."""
-    today = date.today()
+    today = get_app_today()
     target_year = year or today.year
     target_month = month or today.month
 
@@ -939,6 +1090,8 @@ def get_student_profile_data(
             "class_name": r.school_class.name if r.school_class else "-",
             "section_name": r.section.name if r.section else "-",
             "check_in_time": r.check_in_time.strftime("%H:%M:%S") if r.check_in_time else "-",
+            "check_out_time": r.check_out_time.strftime("%H:%M:%S") if r.check_out_time else "-",
+            "total_duration": r.formatted_duration,
             "status": r.status,
             "verification_method": r.verification_method,
             "verification_label": _format_verification_label(r.verification_method),
@@ -989,7 +1142,7 @@ def get_class_wise_overview(
     """Build Nursery-to-Grade-12 class cards with real enrolled, attendance, and session stats."""
     curr_sess = get_current_academic_session()
     eff_session_id = academic_session_id or (curr_sess.id if curr_sess else None)
-    eff_date = target_date or date.today()
+    eff_date = target_date or get_app_today()
 
     unrestricted, permitted_classes, permitted_sections = get_permitted_class_section_scope(user)
 
@@ -1156,7 +1309,7 @@ def get_class_detail_analytics(
     if not unrestricted and class_id not in permitted_classes:
         return None
 
-    eff_date = target_date or date.today()
+    eff_date = target_date or get_app_today()
     overview = get_class_wise_overview(
         academic_session_id=cls.academic_session_id,
         target_date=eff_date,
@@ -1210,6 +1363,8 @@ def get_class_detail_analytics(
             "section_name": r.section.name if r.section else "-",
             "date": r.attendance_date.isoformat(),
             "check_in_time": r.check_in_time.strftime("%H:%M:%S") if r.check_in_time else "-",
+            "check_out_time": r.check_out_time.strftime("%H:%M:%S") if r.check_out_time else "-",
+            "total_duration": r.formatted_duration,
             "status": r.status,
             "verification": _format_verification_label(r.verification_method),
             "remarks": r.remarks or "-",
@@ -1249,7 +1404,7 @@ def get_dynamic_dashboard_data(
     """Compute filtered dashboard KPIs, Chart.js datasets, and paginated attendance table."""
     curr_sess = get_current_academic_session()
     eff_session_id = academic_session_id or (curr_sess.id if curr_sess else None)
-    eff_date = att_date or date.today()
+    eff_date = att_date or get_app_today()
     unrestricted, permitted_classes, permitted_sections = get_permitted_class_section_scope(user)
 
     # 1) Total students matching session/class/section/scope
@@ -1375,6 +1530,9 @@ def get_dynamic_dashboard_data(
             "section_name": r.section.name if r.section else "-",
             "date": r.attendance_date.strftime("%Y-%m-%d"),
             "check_in_time": r.check_in_time.strftime("%H:%M:%S") if r.check_in_time else "-",
+            "check_out_time": r.check_out_time.strftime("%H:%M:%S") if r.check_out_time else "-",
+            "total_duration": r.formatted_duration,
+            "checked_out": r.is_checked_out,
             "status": r.status,
             "verification_method": r.verification_method,
             "verification_label": _format_verification_label(r.verification_method),
@@ -1478,25 +1636,41 @@ def get_dynamic_dashboard_data(
 
 
 def get_dashboard_metrics(target_date: Optional[date] = None) -> Dict:
-    """Compute KPI cards, daily/weekly/monthly charts, and class-wise statistics."""
-    today = target_date or date.today()
+    """Compute KPI cards, daily/weekly/monthly charts, and class-wise statistics scoped to user."""
+    today = target_date or get_app_today()
     current_session = get_current_academic_session()
     session_filter = {"academic_session_id": current_session.id} if current_session else {}
+    unrestricted, permitted_classes, permitted_sections = get_permitted_class_section_scope()
 
-    total_students = Student.query.filter_by(is_active=True, **session_filter).count()
+    stu_q = Student.query.filter_by(is_active=True, **session_filter)
+    if not unrestricted:
+        stu_q = stu_q.filter(Student.section_id.in_(permitted_sections)) if permitted_sections else stu_q.filter(Student.id == -1)
+    total_students = stu_q.count()
     total_teachers = Teacher.query.filter_by(is_active=True).count()
 
-    today_records = Attendance.query.filter_by(attendance_date=today, **session_filter).all()
+    today_att_q = Attendance.query.filter_by(attendance_date=today, **session_filter)
+    if not unrestricted:
+        today_att_q = today_att_q.filter(Attendance.section_id.in_(permitted_sections)) if permitted_sections else today_att_q.filter(Attendance.id == -1)
+    today_records = today_att_q.all()
     present_today = sum(1 for r in today_records if r.status == "Present")
     late_today = sum(1 for r in today_records if r.status == "Late")
     absent_today = sum(1 for r in today_records if r.status == "Absent")
 
     # Overall attendance percentage across recorded attendance entries in active session
-    total_marked = Attendance.query.filter_by(**session_filter).count()
-    total_attended = Attendance.query.filter(
+    marked_q = Attendance.query.filter_by(**session_filter)
+    attended_q = Attendance.query.filter(
         Attendance.status.in_(["Present", "Late"]),
         *([Attendance.academic_session_id == current_session.id] if current_session else []),
-    ).count()
+    )
+    if not unrestricted:
+        if permitted_sections:
+            marked_q = marked_q.filter(Attendance.section_id.in_(permitted_sections))
+            attended_q = attended_q.filter(Attendance.section_id.in_(permitted_sections))
+        else:
+            marked_q = marked_q.filter(Attendance.id == -1)
+            attended_q = attended_q.filter(Attendance.id == -1)
+    total_marked = marked_q.count()
+    total_attended = attended_q.count()
     overall_pct = round((total_attended / total_marked) * 100, 1) if total_marked > 0 else 0.0
 
     # Daily breakdown (Today)
@@ -1517,12 +1691,12 @@ def get_dashboard_metrics(target_date: Optional[date] = None) -> Dict:
     weekly_late: List[int] = []
     weekly_absent: List[int] = []
 
-    weekly_rows = (
-        db.session.query(Attendance.attendance_date, Attendance.status, func.count(Attendance.id))
-        .filter(Attendance.attendance_date >= week_start, Attendance.attendance_date <= today)
-        .group_by(Attendance.attendance_date, Attendance.status)
-        .all()
+    weekly_q = db.session.query(Attendance.attendance_date, Attendance.status, func.count(Attendance.id)).filter(
+        Attendance.attendance_date >= week_start, Attendance.attendance_date <= today
     )
+    if not unrestricted:
+        weekly_q = weekly_q.filter(Attendance.section_id.in_(permitted_sections)) if permitted_sections else weekly_q.filter(Attendance.id == -1)
+    weekly_rows = weekly_q.group_by(Attendance.attendance_date, Attendance.status).all()
     weekly_map: Dict[Tuple[date, str], int] = {(d, s): c for d, s, c in weekly_rows}
 
     for offset in range(7):
@@ -1532,14 +1706,14 @@ def get_dashboard_metrics(target_date: Optional[date] = None) -> Dict:
         weekly_late.append(weekly_map.get((d, "Late"), 0))
         weekly_absent.append(weekly_map.get((d, "Absent"), 0))
 
-    # Monthly attendance chart (last 4 weeks / 30 days aggregated by week or last 14 days + monthly summary)
+    # Monthly attendance chart (last 30 days)
     month_start = today - timedelta(days=29)
-    monthly_rows = (
-        db.session.query(Attendance.attendance_date, Attendance.status, func.count(Attendance.id))
-        .filter(Attendance.attendance_date >= month_start, Attendance.attendance_date <= today)
-        .group_by(Attendance.attendance_date, Attendance.status)
-        .all()
+    monthly_q = db.session.query(Attendance.attendance_date, Attendance.status, func.count(Attendance.id)).filter(
+        Attendance.attendance_date >= month_start, Attendance.attendance_date <= today
     )
+    if not unrestricted:
+        monthly_q = monthly_q.filter(Attendance.section_id.in_(permitted_sections)) if permitted_sections else monthly_q.filter(Attendance.id == -1)
+    monthly_rows = monthly_q.group_by(Attendance.attendance_date, Attendance.status).all()
     monthly_map: Dict[Tuple[date, str], int] = {(d, s): c for d, s, c in monthly_rows}
     monthly_labels: List[str] = []
     monthly_rates: List[float] = []
@@ -1556,11 +1730,16 @@ def get_dashboard_metrics(target_date: Optional[date] = None) -> Dict:
     classes_query = SchoolClass.query.filter_by(is_active=True)
     if current_session:
         classes_query = classes_query.filter_by(academic_session_id=current_session.id)
+    if not unrestricted:
+        classes_query = classes_query.filter(SchoolClass.id.in_(permitted_classes)) if permitted_classes else classes_query.filter(SchoolClass.id == -1)
     classes = classes_query.order_by(SchoolClass.numeric_level.asc(), SchoolClass.name.asc()).all()
 
     class_stats: List[Dict] = []
     for cls in classes:
-        enrolled = Student.query.filter_by(class_id=cls.id, is_active=True).count()
+        cls_stu_q = Student.query.filter_by(class_id=cls.id, is_active=True)
+        if not unrestricted:
+            cls_stu_q = cls_stu_q.filter(Student.section_id.in_(permitted_sections)) if permitted_sections else cls_stu_q.filter(Student.id == -1)
+        enrolled = cls_stu_q.count()
         cls_today = [r for r in today_records if r.class_id == cls.id]
         c_present = sum(1 for r in cls_today if r.status == "Present")
         c_late = sum(1 for r in cls_today if r.status == "Late")
@@ -1576,8 +1755,11 @@ def get_dashboard_metrics(target_date: Optional[date] = None) -> Dict:
             "rate": c_rate,
         })
 
+    recent_q = Attendance.query
+    if not unrestricted:
+        recent_q = recent_q.filter(Attendance.section_id.in_(permitted_sections)) if permitted_sections else recent_q.filter(Attendance.id == -1)
     recent_records = (
-        Attendance.query.order_by(Attendance.attendance_date.desc(), Attendance.created_at.desc())
+        recent_q.order_by(Attendance.attendance_date.desc(), Attendance.created_at.desc())
         .limit(12)
         .all()
     )

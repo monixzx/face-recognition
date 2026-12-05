@@ -14,8 +14,9 @@
         <a href="{{ url_for('students.index') }}" class="btn btn-outline-secondary btn-sm">Back to Directory</a>
       </div>
 
-      <form method="post" enctype="multipart/form-data">
+      <form method="post" enctype="multipart/form-data" id="studentRegisterForm">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="next_action" id="regNextActionInput" value="list">
 
         <div class="row g-3">
           <div class="col-md-4">
@@ -41,7 +42,7 @@
             <select class="form-select" id="regSectionSelect" name="section_id" required>
               <option value="">Select Section...</option>
               {% for sec in sections %}
-                <option value="{{ sec.id }}" data-class-id="{{ sec.class_id }}" {% if form_data.get('section_id')|string == sec.id|string %}selected{% endif %}>{{ sec.name }}</option>
+                <option value="{{ sec.id }}" data-class-id="{{ sec.class_id }}" {% if form_data.get('section_id')|string == sec.id|string %}selected{% endif %}>Section {{ sec.name }}</option>
               {% endfor %}
             </select>
           </div>
@@ -84,24 +85,26 @@
         <div class="bg-light border rounded p-3 mb-4">
           <h3 class="h6 fw-bold text-primary mb-2"><i class="bi bi-shield-lock me-1"></i> Biometric Consent &amp; Alternative Attendance</h3>
           <div class="form-check mb-2">
-            <input class="form-check-input" type="checkbox" id="biometric_consent" name="biometric_consent">
+            <input class="form-check-input" type="checkbox" id="biometric_consent" name="biometric_consent" {% if form_data.get('biometric_consent') == 'on' %}checked{% endif %}>
             <label class="form-check-label" for="biometric_consent">
               School authorization &amp; informed student/guardian consent obtained for encrypted face template registration.
             </label>
           </div>
           <div class="form-check">
-            <input class="form-check-input" type="checkbox" id="alternative_attendance_only" name="alternative_attendance_only">
+            <input class="form-check-input" type="checkbox" id="alternative_attendance_only" name="alternative_attendance_only" {% if form_data.get('alternative_attendance_only') == 'on' %}checked{% endif %}>
             <label class="form-check-label" for="alternative_attendance_only">
               Use alternative manual attendance only (opt out of facial recognition).
             </label>
           </div>
         </div>
 
+        <div id="regClientAlert" class="alert alert-warning d-none small mb-3"></div>
+
         <div class="d-flex flex-wrap gap-2 justify-content-end">
-          <button type="submit" name="next_action" value="list" class="btn btn-outline-primary">
+          <button type="submit" data-next-action="list" class="btn btn-outline-primary reg-submit-btn">
             <i class="bi bi-save me-1"></i> Save Student Record
           </button>
-          <button type="submit" name="next_action" value="face" class="btn btn-primary">
+          <button type="submit" data-next-action="face" class="btn btn-primary reg-submit-btn">
             <i class="bi bi-person-bounding-box me-1"></i> Save &amp; Proceed to Face Registration
           </button>
         </div>
@@ -115,14 +118,58 @@
 <script>
 document.addEventListener('DOMContentLoaded', () => {
   SRRL.bindClassSectionFilter('regClassSelect', 'regSectionSelect', true);
+  const form = document.getElementById('studentRegisterForm');
+  const nextActionInput = document.getElementById('regNextActionInput');
   const consentBox = document.getElementById('biometric_consent');
   const altBox = document.getElementById('alternative_attendance_only');
+  const clientAlert = document.getElementById('regClientAlert');
+  const submitBtns = document.querySelectorAll('.reg-submit-btn');
+
   altBox.addEventListener('change', () => {
     if (altBox.checked) consentBox.checked = false;
+    if (clientAlert) clientAlert.classList.add('d-none');
   });
   consentBox.addEventListener('change', () => {
     if (consentBox.checked) altBox.checked = false;
+    if (clientAlert) clientAlert.classList.add('d-none');
   });
+
+  submitBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (nextActionInput) nextActionInput.value = btn.dataset.nextAction || 'list';
+    });
+  });
+
+  if (form) {
+    form.addEventListener('submit', (e) => {
+      const action = nextActionInput ? nextActionInput.value : 'list';
+      if (action === 'face') {
+        if (altBox.checked) {
+          e.preventDefault();
+          clientAlert.textContent = 'Cannot proceed to Face Registration when Alternative Manual Attendance Only is checked.';
+          clientAlert.classList.remove('d-none');
+          return;
+        }
+        if (!consentBox.checked) {
+          e.preventDefault();
+          clientAlert.textContent = 'Please check the Biometric Consent box before proceeding to Face Registration.';
+          clientAlert.classList.remove('d-none');
+          return;
+        }
+      }
+      if (form.dataset.submitting === '1') {
+        e.preventDefault();
+        return;
+      }
+      form.dataset.submitting = '1';
+      submitBtns.forEach((b) => {
+        b.disabled = true;
+        if ((b.dataset.nextAction || 'list') === action) {
+          b.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Saving...';
+        }
+      });
+    });
+  }
 });
 </script>
 {% endblock %}

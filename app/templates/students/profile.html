@@ -46,7 +46,7 @@
         <i class="bi bi-pencil me-1"></i> Edit Student
       </a>
       {% endif %}
-      {% if student.biometric_consent and not student.alternative_attendance_only and (not student.has_face_registered or current_user.role == 'admin') %}
+      {% if (current_user.role == 'admin' or current_user.can_register_students) and student.biometric_consent and not student.alternative_attendance_only and (not student.has_face_registered or current_user.role == 'admin') %}
       <a href="{{ url_for('face.register_face', student_pk=student.id) }}" class="btn btn-primary btn-sm">
         <i class="bi bi-person-bounding-box me-1"></i> Face Registration
       </a>
@@ -225,6 +225,8 @@
               <th>Class / Section</th>
               <th>Status</th>
               <th>Check-in</th>
+              <th>Check-out</th>
+              <th>Duration</th>
               <th>Verification</th>
               <th>Remarks</th>
               <th class="text-end">Correct</th>
@@ -247,6 +249,8 @@
                 {% endif %}
               </td>
               <td class="text-nowrap">{{ row.check_in_time }}</td>
+              <td class="text-nowrap">{{ row.check_out_time }}</td>
+              <td class="text-nowrap small">{{ row.total_duration }}</td>
               <td><span class="badge badge-soft-secondary">{{ row.verification_label }}</span></td>
               <td class="small text-muted">{{ row.remarks }}</td>
               <td class="text-end">
@@ -261,7 +265,7 @@
             </tr>
             {% else %}
             <tr>
-              <td colspan="7" class="text-center text-muted py-4">No historical attendance records yet.</td>
+              <td colspan="9" class="text-center text-muted py-4">No historical attendance records yet.</td>
             </tr>
             {% endfor %}
           </tbody>
@@ -422,6 +426,8 @@ document.addEventListener('DOMContentLoaded', () => {
         <span class="badge ${badgeClass(cell.status)}">${SRRL.escapeHtml(statusText)}</span>
       </div>
       <div><strong>Check-in:</strong> ${SRRL.escapeHtml(cell.check_in_time)}</div>
+      <div><strong>Check-out:</strong> ${SRRL.escapeHtml(cell.check_out_time || '-')}</div>
+      <div><strong>Duration:</strong> ${SRRL.escapeHtml(cell.total_duration || '-')}</div>
       <div><strong>Method:</strong> ${SRRL.escapeHtml(cell.verification_label)}</div>
       <div><strong>Marked By:</strong> ${SRRL.escapeHtml(cell.marked_by)}</div>
       <div class="mb-2"><strong>Remarks:</strong> ${SRRL.escapeHtml(cell.remarks)}</div>

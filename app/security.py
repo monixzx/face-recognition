@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Optional
 
 from cryptography.fernet import Fernet, InvalidToken
-from flask import abort, current_app, flash, has_request_context, redirect, request, url_for
+from flask import abort, current_app, flash, has_request_context, jsonify, redirect, request, url_for
 from flask_login import current_user
 
 
@@ -115,14 +115,53 @@ def mask_phone(phone: str) -> str:
     return "*" * (len(digits) - 4) + digits[-4:]
 
 
+def _wants_json_response() -> bool:
+    if not has_request_context():
+        return False
+    if request.is_json or "/api/" in request.path:
+        return True
+    accept = request.accept_mimetypes
+    return accept.accept_json and not accept.accept_html
+
+
+def is_admin(user=None) -> bool:
+    """Return True if the given or current user is an active Administrator."""
+    target = user or current_user
+    return bool(
+        target
+        and getattr(target, "is_authenticated", False)
+        and getattr(target, "is_active", False)
+        and getattr(target, "role", None) == "admin"
+    )
+
+
+def can_manage_students(user=None) -> bool:
+    """Return True if user can register or edit student records."""
+    target = user or current_user
+    if not target or not getattr(target, "is_authenticated", False):
+        return False
+    if not getattr(target, "is_active", False):
+        return False
+    role = getattr(target, "role", None)
+    if role == "admin":
+        return True
+    if role == "teacher":
+        return bool(getattr(target, "can_register_students", False))
+    return False
+
+
 def admin_required(view_func):
     """Restrict access strictly to authenticated Administrators."""
 
     @wraps(view_func)
     def wrapped(*args, **kwargs):
         if not current_user.is_authenticated:
+            if _wants_json_response():
+                return jsonify({"ok": False, "message": "Authentication required."}), 401
             return redirect(url_for("auth.login", next=request.path))
-        if getattr(current_user, "role", None) != "admin":
+        if not is_admin():
+            if _wants_json_response():
+                return jsonify({"ok": False, "message": "Administrator privileges are required."}), 403
             flash("Administrator privileges are required to access this page.", "danger")
             abort(403)
         return view_func(*args, **kwargs)
@@ -136,10 +175,16 @@ def staff_required(view_func):
     @wraps(view_func)
     def wrapped(*args, **kwargs):
         if not current_user.is_authenticated:
+            if _wants_json_response():
+                return jsonify({"ok": False, "message": "Authentication required."}), 401
             return redirect(url_for("auth.login", next=request.path))
         if getattr(current_user, "role", None) not in ("admin", "teacher"):
+            if _wants_json_response():
+                return jsonify({"ok": False, "message": "Access denied."}), 403
             abort(403)
         if not getattr(current_user, "is_active", False):
+            if _wants_json_response():
+                return jsonify({"ok": False, "message": "Account is deactivated."}), 403
             flash("Your account is deactivated. Please contact the school administrator.", "danger")
             abort(403)
         return view_func(*args, **kwargs)
@@ -148,21 +193,25 @@ def staff_required(view_func):
 
 
 def student_registration_required(view_func):
-    """Allow Administrators or Teachers explicitly authorized by an Administrator."""
+    """Allow Administrators or active Teachers explicitly authorized by an Administrator."""
 
     @wraps(view_func)
     def wrapped(*args, **kwargs):
         if not current_user.is_authenticated:
+            if _wants_json_response():
+                return jsonify({"ok": False, "message": "Authentication required."}), 401
             return redirect(url_for("auth.login", next=request.path))
-        role = getattr(current_user, "role", None)
-        if role == "admin":
+        if not getattr(current_user, "is_active", False):
+            if _wants_json_response():
+                return jsonify({"ok": False, "message": "Account is deactivated."}), 403
+            flash("Your account is deactivated. Please contact the school administrator.", "danger")
+            abort(403)
+        if can_manage_students():
             return view_func(*args, **kwargs)
-        if role == "teacher" and getattr(current_user, "can_register_students", False):
-            return view_func(*args, **kwargs)
-        flash(
-            "Administrator authorization is required to register or edit student records.",
-            "warning",
-        )
+        msg = "Administrator authorization is required to register or edit student records."
+        if _wants_json_response():
+            return jsonify({"ok": False, "message": msg}), 403
+        flash(msg, "warning")
         abort(403)
 
     return wrapped
@@ -203,13 +252,15 @@ def get_permitted_class_section_scope(user=None) -> tuple[bool, set[int], set[in
     """
     Determine class and section visibility for the current staff user.
     Returns (is_unrestricted, permitted_class_ids, permitted_section_ids).
-    Administrators are unrestricted; teachers with assigned sections are strictly
-    scoped to those classes/sections.
+    Administrators are unrestricted; teachers are strictly scoped to their
+    assigned sections (empty sets if unassigned — never unrestricted).
     """
-    from app.models import Section
+    from app.models import SchoolClass, Section, TeacherSectionAssignment
 
     target_user = user or current_user
     if not target_user or not getattr(target_user, "is_authenticated", False):
+        return False, set(), set()
+    if not getattr(target_user, "is_active", False):
         return False, set(), set()
 
     role = getattr(target_user, "role", None)
@@ -217,10 +268,33 @@ def get_permitted_class_section_scope(user=None) -> tuple[bool, set[int], set[in
         return True, set(), set()
 
     if role == "teacher":
-        assigned = Section.query.filter_by(class_teacher_id=target_user.id, is_active=True).all()
-        if assigned:
-            return False, {s.class_id for s in assigned}, {s.id for s in assigned}
-        return True, set(), set()
+        direct_sections = (
+            Section.query.join(SchoolClass, Section.class_id == SchoolClass.id)
+            .filter(
+                Section.class_teacher_id == target_user.id,
+                Section.is_active.is_(True),
+                SchoolClass.is_active.is_(True),
+            )
+            .all()
+        )
+        mapped_sections = (
+            Section.query.join(SchoolClass, Section.class_id == SchoolClass.id)
+            .join(TeacherSectionAssignment, TeacherSectionAssignment.section_id == Section.id)
+            .filter(
+                TeacherSectionAssignment.teacher_id == target_user.id,
+                Section.is_active.is_(True),
+                SchoolClass.is_active.is_(True),
+            )
+            .all()
+        )
+        combined = {s.id: s for s in (*direct_sections, *mapped_sections)}
+        if not combined:
+            return False, set(), set()
+        return (
+            False,
+            {s.class_id for s in combined.values()},
+            set(combined.keys()),
+        )
 
     return False, set(), set()
 
@@ -234,10 +308,26 @@ def can_access_class_section(
     unrestricted, class_ids, section_ids = get_permitted_class_section_scope(user=user)
     if unrestricted:
         return True
-    if section_id is not None:
-        if section_id not in section_ids:
-            return False
-    if class_id is not None:
-        if class_id not in class_ids:
-            return False
+    if section_id is not None and section_id not in section_ids:
+        return False
+    if class_id is not None and class_id not in class_ids:
+        return False
     return True
+
+
+def can_access_student(student, user=None) -> bool:
+    """Verify whether the current staff user is permitted to view the given student."""
+    if student is None:
+        return False
+    return can_access_class_section(
+        class_id=student.class_id,
+        section_id=student.section_id,
+        user=user,
+    )
+
+
+def can_edit_student(student, user=None) -> bool:
+    """Verify whether the current staff user may edit/register the given student."""
+    if not can_manage_students(user=user):
+        return False
+    return can_access_student(student, user=user)

@@ -160,7 +160,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!records || !records.length) {
       tableBody.innerHTML = `
         <tr>
-          <td colspan="9" class="text-center text-muted py-5">
+          <td colspan="11" class="text-center text-muted py-5">
             <i class="bi bi-inbox fs-3 d-block mb-2"></i>
             No attendance records match the selected filters.
           </td>
@@ -176,6 +176,8 @@ document.addEventListener('DOMContentLoaded', () => {
           <td>${SRRL.escapeHtml(rec.section_name)}</td>
           <td class="text-nowrap">${SRRL.escapeHtml(rec.date)}</td>
           <td class="text-nowrap">${SRRL.escapeHtml(rec.check_in_time)}</td>
+          <td class="text-nowrap">${SRRL.escapeHtml(rec.check_out_time || '-')}</td>
+          <td class="text-nowrap small">${SRRL.escapeHtml(rec.total_duration || '-')}</td>
           <td>${statusBadge(rec.status)}</td>
           <td><span class="badge badge-soft-secondary">${SRRL.escapeHtml(rec.verification_label)}</span></td>
           <td class="small text-muted">${SRRL.escapeHtml(rec.remarks)}</td>`;

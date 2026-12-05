@@ -70,10 +70,10 @@
           <a class="nav-link {% if request.endpoint == 'students.register' %}active{% endif %}" href="{{ url_for('students.register') }}">
             <i class="bi bi-person-plus"></i> Register Student
           </a>
-          {% endif %}
           <a class="nav-link {% if request.endpoint == 'face.register_face' %}active{% endif %}" href="{{ url_for('face.register_face') }}">
             <i class="bi bi-person-bounding-box"></i> Face Registration
           </a>
+          {% endif %}
         </nav>
 
         {% if current_user.role == 'admin' %}

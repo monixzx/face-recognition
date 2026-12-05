@@ -72,8 +72,8 @@ document.addEventListener('DOMContentLoaded', () => {
     studentMetaBox.innerHTML = `
       <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
         <div>
-          <strong>${opt.dataset.name}</strong> <span class="text-muted">(${opt.dataset.code})</span><br>
-          <small class="text-muted">${opt.dataset.classSection}</small>
+          <strong>${SRRL.escapeHtml(opt.dataset.name)}</strong> <span class="text-muted">(${SRRL.escapeHtml(opt.dataset.code)})</span><br>
+          <small class="text-muted">${SRRL.escapeHtml(opt.dataset.classSection)}</small>
         </div>
         <div>${badgeHtml}</div>
       </div>`;
@@ -195,25 +195,34 @@ document.addEventListener('DOMContentLoaded', () => {
     const studentPk = studentSelect.value;
     if (!studentPk || capturedFrames.length === 0) return;
     enrollBtn.disabled = true;
+    const origBtnHtml = enrollBtn.innerHTML;
+    enrollBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Encrypting &amp; Saving...';
     setStatus('info', 'Generating and encrypting biometric template...');
-    const { ok, data } = await SRRL.fetchJson('/face/api/enroll', {
-      method: 'POST',
-      body: JSON.stringify({
-        student_pk: Number(studentPk),
-        frames: capturedFrames,
-        consent_confirmed: consentCheck.checked,
-      }),
-    });
-    if (ok && data.ok) {
-      setStatus('success', data.message);
-      capturedFrames = [];
-      const opt = studentSelect.options[studentSelect.selectedIndex];
-      if (opt) opt.dataset.hasFace = '1';
+    try {
+      const { ok, data } = await SRRL.fetchJson('/face/api/enroll', {
+        method: 'POST',
+        body: JSON.stringify({
+          student_pk: Number(studentPk),
+          frames: capturedFrames,
+          consent_confirmed: consentCheck.checked,
+        }),
+      });
+      if (ok && data.ok) {
+        setStatus('success', data.message);
+        capturedFrames = [];
+        const opt = studentSelect.options[studentSelect.selectedIndex];
+        if (opt) opt.dataset.hasFace = '1';
+        updateSamplesUi();
+        refreshStudentInfo();
+      } else {
+        setStatus('danger', data.message || 'Enrollment failed.');
+        updateSamplesUi();
+      }
+    } catch (err) {
+      setStatus('danger', 'Network or server error while saving biometric template.');
       updateSamplesUi();
-      refreshStudentInfo();
-    } else {
-      setStatus('danger', data.message || 'Enrollment failed.');
-      updateSamplesUi();
+    } finally {
+      enrollBtn.innerHTML = origBtnHtml;
     }
   });
 

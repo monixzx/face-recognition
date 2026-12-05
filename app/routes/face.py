@@ -11,9 +11,10 @@ from app.models import FaceTemplate, Student
 from app.security import (
     admin_required,
     can_access_class_section,
+    can_access_student,
     get_permitted_class_section_scope,
     record_audit,
-    staff_required,
+    student_registration_required,
 )
 from app.services.face_service import face_service
 
@@ -22,7 +23,7 @@ face_bp = Blueprint("face", __name__, url_prefix="/face")
 
 @face_bp.route("/register")
 @face_bp.route("/register/<int:student_pk>")
-@staff_required
+@student_registration_required
 def register_face(student_pk: int | None = None):
     """Render webcam face registration workspace for authorized teachers and admins."""
     unrestricted, _, permitted_sections = get_permitted_class_section_scope()
@@ -49,9 +50,7 @@ def register_face(student_pk: int | None = None):
         selected_student = db.session.get(Student, student_pk)
         if selected_student is None:
             flash("Selected student record was not found.", "warning")
-        elif not can_access_class_section(
-            class_id=selected_student.class_id, section_id=selected_student.section_id
-        ):
+        elif not can_access_student(selected_student):
             abort(403)
 
     return render_template(
@@ -62,7 +61,7 @@ def register_face(student_pk: int | None = None):
 
 
 @face_bp.route("/api/validate-frame", methods=["POST"])
-@staff_required
+@student_registration_required
 def validate_frame():
     """Validate that a live webcam frame contains exactly one clear detectable face."""
     data = request.get_json(silent=True) or {}
@@ -82,7 +81,7 @@ def validate_frame():
 
 
 @face_bp.route("/api/enroll", methods=["POST"])
-@staff_required
+@student_registration_required
 def enroll_face():
     """Capture 1-5 frames, generate encrypted biometric template, and bind to Student ID."""
     data = request.get_json(silent=True) or {}

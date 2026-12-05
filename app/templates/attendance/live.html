@@ -114,8 +114,8 @@
   <div class="col-lg-7">
     <div class="card-clean p-3 p-lg-4 h-100">
       <div class="d-flex justify-content-between align-items-center mb-3">
-        <h2 class="h6 fw-bold mb-0">Class Roster &amp; Manual Attendance / Corrections</h2>
-        <span class="small text-muted">P = Present &bull; L = Late &bull; A = Absent</span>
+        <h2 class="h6 fw-bold mb-0">Class Roster &amp; Smart Check-In / Check-Out</h2>
+        <span class="small text-muted">P = Present &bull; L = Late &bull; A = Absent &bull; Out = Check-Out</span>
       </div>
       <div class="table-responsive">
         <table class="table table-hover align-middle mb-0">
@@ -126,12 +126,14 @@
               <th>Student</th>
               <th>Status</th>
               <th>Check-in</th>
-              <th class="text-end">Manual Mark</th>
+              <th>Check-out</th>
+              <th>Duration</th>
+              <th class="text-end">Actions</th>
             </tr>
           </thead>
           <tbody id="attendanceRosterBody">
             <tr>
-              <td colspan="6" class="text-center text-muted py-4">Loading roster...</td>
+              <td colspan="8" class="text-center text-muted py-4">Loading roster...</td>
             </tr>
           </tbody>
         </table>

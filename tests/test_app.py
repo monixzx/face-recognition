@@ -147,6 +147,8 @@ def test_rbac_and_student_registration_authorization(client, app):
         )
         t_inactive.set_password("TeacherPass1!")
         db.session.add_all([t_unauth, t_auth, t_inactive])
+        db.session.flush()
+        sec.class_teacher_id = t_auth.id
         db.session.commit()
         cls_id, sec_id = cls.id, sec.id
 
@@ -715,7 +717,9 @@ def test_nursery_to_grade12_dynamic_dashboard_sessions_and_themes(client, app):
 
     sec_api = client.get(f"/attendance/api/filters/sections?class_id={nursery_id}")
     assert sec_api.status_code == 200
-    assert len(sec_api.get_json()["sections"]) == 1
+    secs = sec_api.get_json()["sections"]
+    assert len(secs) == 3
+    assert [s["name"] for s in secs] == ["A", "B", "C"]
 
     att_sess_api = client.get(
         f"/attendance/api/filters/attendance-sessions?academic_session_id={sess_id}&class_id={cls10_id}&date={date.today().isoformat()}"
@@ -1072,7 +1076,7 @@ def test_vercel_serverless_config_validation_and_storage(client, app, tmp_path):
     from config import Config, _build_engine_options, normalize_database_url
 
     # 1) Database URL normalization and MySQL pooling options
-    assert normalize_database_url("mysql://u:p@host:3306/db") == "mysql+pymysql://u:p@host:3306/db"
+    assert normalize_database_url("mysql://u:p@host:3306/db") == "mysql+pymysql://u:p@host:3306/db?charset=utf8mb4"
     mysql_opts = _build_engine_options("mysql+pymysql://u:p@host:3306/db")
     assert mysql_opts["pool_pre_ping"] is True
     assert mysql_opts["connect_args"]["connect_timeout"] == 10

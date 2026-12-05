@@ -7,13 +7,14 @@ from datetime import datetime, timezone
 
 import click
 from cryptography.fernet import Fernet
-from flask import Flask, render_template
+from flask import Flask, jsonify, render_template, request
 from flask_login import current_user
 from sqlalchemy import inspect
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from app.extensions import csrf, db, login_manager
 from app.models import Admin, FaceTemplate, Teacher
+from app.security import _wants_json_response
 from app.services.attendance_service import get_current_academic_session
 from app.services.migration_service import run_safe_migrations
 from app.services.seed_service import seed_demo_data
@@ -145,16 +146,26 @@ def create_app(config_class=Config) -> Flask:
 
     @app.errorhandler(403)
     def forbidden(error):
-        return render_template("errors/error.html", code=403, title="Access Denied", message="You do not have permission to access this resource."), 403
+        msg = "You do not have permission to access this resource."
+        if _wants_json_response():
+            return jsonify({"ok": False, "message": msg}), 403
+        return render_template("errors/error.html", code=403, title="Access Denied", message=msg), 403
 
     @app.errorhandler(404)
     def not_found(error):
-        return render_template("errors/error.html", code=404, title="Page Not Found", message="The requested page could not be located."), 404
+        msg = "The requested page could not be located."
+        if _wants_json_response():
+            return jsonify({"ok": False, "message": msg}), 404
+        return render_template("errors/error.html", code=404, title="Page Not Found", message=msg), 404
 
     @app.errorhandler(500)
     def server_error(error):
+        app.logger.exception("Unhandled server error on %s: %s", request.path, error)
         db.session.rollback()
-        return render_template("errors/error.html", code=500, title="Internal Server Error", message="An unexpected server error occurred."), 500
+        msg = "An unexpected server error occurred."
+        if _wants_json_response():
+            return jsonify({"ok": False, "message": msg}), 500
+        return render_template("errors/error.html", code=500, title="Internal Server Error", message=msg), 500
 
     # CLI commands
     @app.cli.command("init-db")

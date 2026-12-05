@@ -196,7 +196,9 @@
           <th>Student Name</th>
           <th>Section</th>
           <th>Date</th>
-          <th>Check-in Time</th>
+          <th>Check-in</th>
+          <th>Check-out</th>
+          <th>Duration</th>
           <th>Attendance Status</th>
           <th>Marked By</th>
         </tr>
@@ -211,6 +213,8 @@
           <td>Section {{ rec.section.name if rec.section else '-' }}</td>
           <td>{{ rec.attendance_date.strftime('%Y-%m-%d') }}</td>
           <td>{{ rec.check_in_time.strftime('%H:%M:%S') if rec.check_in_time else '-' }}</td>
+          <td>{{ rec.check_out_time.strftime('%H:%M:%S') if rec.check_out_time else '-' }}</td>
+          <td class="small text-nowrap">{{ rec.formatted_duration }}</td>
           <td>
             {% if rec.status == 'Present' %}
               <span class="badge badge-soft-success">Present</span>

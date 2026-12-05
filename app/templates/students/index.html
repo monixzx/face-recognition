@@ -168,7 +168,7 @@
               <a href="{{ url_for('students.profile', student_pk=st.id) }}" class="btn btn-outline-primary" title="Student Profile & Attendance Calendar">
                 <i class="bi bi-person-vcard"></i>
               </a>
-              {% if st.biometric_consent and not st.alternative_attendance_only %}
+              {% if (current_user.role == 'admin' or current_user.can_register_students) and st.biometric_consent and not st.alternative_attendance_only %}
                 {% if not st.has_face_registered or current_user.role == 'admin' %}
                 <a href="{{ url_for('face.register_face', student_pk=st.id) }}" class="btn btn-outline-info" title="Register/Update Face">
                   <i class="bi bi-person-bounding-box"></i>

@@ -106,6 +106,12 @@ class Teacher(_StaffAccountMixin, _BaseModel):
     assigned_sections: DynamicMapped["Section"] = relationship(
         "Section", back_populates="class_teacher", lazy="dynamic"
     )
+    section_assignments: DynamicMapped["TeacherSectionAssignment"] = relationship(
+        "TeacherSectionAssignment",
+        back_populates="teacher",
+        cascade="all, delete-orphan",
+        lazy="dynamic",
+    )
 
     @property
     def role(self) -> str:
@@ -192,9 +198,38 @@ class Section(_BaseModel):
     class_teacher: Mapped[Optional["Teacher"]] = relationship(
         "Teacher", back_populates="assigned_sections"
     )
+    teacher_assignments: DynamicMapped["TeacherSectionAssignment"] = relationship(
+        "TeacherSectionAssignment",
+        back_populates="section",
+        cascade="all, delete-orphan",
+        lazy="dynamic",
+    )
     students: DynamicMapped["Student"] = relationship(
         "Student", back_populates="section", lazy="dynamic"
     )
+
+
+class TeacherSectionAssignment(_BaseModel):
+    """Explicit many-to-many assignment binding a Teacher to permitted Classes/Sections."""
+
+    __tablename__ = "teacher_section_assignments"
+    __table_args__ = (
+        db.UniqueConstraint("teacher_id", "section_id", name="uq_teacher_section_assignment"),
+        Index("ix_tsa_teacher", "teacher_id"),
+        Index("ix_tsa_section", "section_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    teacher_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("teachers.id", ondelete="CASCADE"), nullable=False
+    )
+    section_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("sections.id", ondelete="CASCADE"), nullable=False
+    )
+    assigned_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+
+    teacher: Mapped["Teacher"] = relationship("Teacher", back_populates="section_assignments")
+    section: Mapped["Section"] = relationship("Section", back_populates="teacher_assignments")
 
 
 class Student(_BaseModel):
@@ -396,6 +431,7 @@ class Attendance(_BaseModel):
     )
     attendance_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     check_in_time: Mapped[Optional[time]] = mapped_column(Time, nullable=True)
+    check_out_time: Mapped[Optional[time]] = mapped_column(Time, nullable=True)
     status: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
     verification_method: Mapped[str] = mapped_column(
         String(32), nullable=False, default="manual_entry"
@@ -403,6 +439,8 @@ class Attendance(_BaseModel):
     confidence_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     marked_by_role: Mapped[str] = mapped_column(String(20), nullable=False)
     marked_by_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    check_out_by_role: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    check_out_by_name: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     remarks: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
@@ -414,6 +452,32 @@ class Attendance(_BaseModel):
     section: Mapped["Section"] = relationship("Section")
     academic_session: Mapped["AcademicSession"] = relationship("AcademicSession")
     attendance_session: Mapped[Optional["AttendanceSession"]] = relationship("AttendanceSession")
+
+    @property
+    def is_checked_out(self) -> bool:
+        return self.check_out_time is not None
+
+    @property
+    def duration_seconds(self) -> Optional[int]:
+        if self.check_in_time is None or self.check_out_time is None:
+            return None
+        dt_in = datetime.combine(self.attendance_date, self.check_in_time)
+        dt_out = datetime.combine(self.attendance_date, self.check_out_time)
+        diff = int((dt_out - dt_in).total_seconds())
+        return max(0, diff)
+
+    @property
+    def formatted_duration(self) -> str:
+        secs = self.duration_seconds
+        if secs is None:
+            return "-"
+        hours, rem = divmod(secs, 3600)
+        minutes, seconds = divmod(rem, 60)
+        if hours > 0:
+            return f"{hours}h {minutes:02d}m"
+        if minutes > 0:
+            return f"{minutes}m {seconds:02d}s"
+        return f"{seconds}s"
 
 
 class AuditLog(_BaseModel):

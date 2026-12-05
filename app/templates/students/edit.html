@@ -14,7 +14,7 @@
         <a href="{{ url_for('students.index') }}" class="btn btn-outline-secondary btn-sm">Back to Directory</a>
       </div>
 
-      <form method="post" enctype="multipart/form-data">
+      <form method="post" enctype="multipart/form-data" id="studentEditForm">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="row g-3">
           <div class="col-md-4">
@@ -38,7 +38,7 @@
             <label class="form-label fw-semibold" for="editSectionSelect">Section *</label>
             <select class="form-select" id="editSectionSelect" name="section_id" required>
               {% for sec in sections %}
-                <option value="{{ sec.id }}" data-class-id="{{ sec.class_id }}" {% if student.section_id == sec.id %}selected{% endif %}>{{ sec.name }}</option>
+                <option value="{{ sec.id }}" data-class-id="{{ sec.class_id }}" {% if student.section_id == sec.id %}selected{% endif %}>Section {{ sec.name }}</option>
               {% endfor %}
             </select>
           </div>
@@ -98,7 +98,7 @@
 
         <div class="d-flex justify-content-end gap-2">
           <a href="{{ url_for('students.index') }}" class="btn btn-outline-secondary">Cancel</a>
-          <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i> Save Changes</button>
+          <button type="submit" id="editStudentSubmitBtn" class="btn btn-primary"><i class="bi bi-save me-1"></i> Save Changes</button>
         </div>
       </form>
     </div>
@@ -110,6 +110,25 @@
 <script>
 document.addEventListener('DOMContentLoaded', () => {
   SRRL.bindClassSectionFilter('editClassSelect', 'editSectionSelect', false);
+  const form = document.getElementById('studentEditForm');
+  const btn = document.getElementById('editStudentSubmitBtn');
+  const consentBox = document.getElementById('biometric_consent');
+  const altBox = document.getElementById('alternative_attendance_only');
+  if (altBox && consentBox) {
+    altBox.addEventListener('change', () => { if (altBox.checked) consentBox.checked = false; });
+    consentBox.addEventListener('change', () => { if (consentBox.checked) altBox.checked = false; });
+  }
+  if (form && btn) {
+    form.addEventListener('submit', (e) => {
+      if (form.dataset.submitting === '1') {
+        e.preventDefault();
+        return;
+      }
+      form.dataset.submitting = '1';
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Saving...';
+    });
+  }
 });
 </script>
 {% endblock %}

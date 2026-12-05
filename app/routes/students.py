@@ -30,6 +30,8 @@ from app.models import AcademicSession, FaceTemplate, SchoolClass, Section, Stud
 from app.security import (
     admin_required,
     can_access_class_section,
+    can_access_student,
+    can_edit_student,
     get_permitted_class_section_scope,
     record_audit,
     staff_required,
@@ -45,6 +47,7 @@ from app.services.storage_service import (
     read_student_photo,
     save_student_photo_bytes,
 )
+from app.timezone import get_app_today
 
 students_bp = Blueprint("students", __name__, url_prefix="/students")
 
@@ -76,6 +79,41 @@ def _save_student_photo(file_storage) -> tuple[bool, str, str | None]:
     img.save(buf, format="JPEG", quality=88, optimize=True)
     filename = f"{uuid.uuid4().hex}.jpg"
     return save_student_photo_bytes(buf.getvalue(), filename)
+
+
+def _get_scoped_classes_and_sections(academic_session_id: int | None = None):
+    """Return active classes and sections filtered by academic session and staff scope."""
+    current_session = get_current_academic_session()
+    eff_session_id = academic_session_id or (current_session.id if current_session else None)
+    unrestricted, permitted_classes, permitted_sections = get_permitted_class_section_scope()
+
+    classes_q = SchoolClass.query.filter_by(is_active=True)
+    if eff_session_id:
+        classes_q = classes_q.filter_by(academic_session_id=eff_session_id)
+    if not unrestricted:
+        classes_q = (
+            classes_q.filter(SchoolClass.id.in_(permitted_classes))
+            if permitted_classes
+            else classes_q.filter(SchoolClass.id == -1)
+        )
+    classes = classes_q.order_by(SchoolClass.numeric_level.asc(), SchoolClass.name.asc()).all()
+
+    sections_q = (
+        Section.query.join(SchoolClass, Section.class_id == SchoolClass.id)
+        .filter(Section.is_active.is_(True), SchoolClass.is_active.is_(True))
+    )
+    if eff_session_id:
+        sections_q = sections_q.filter(SchoolClass.academic_session_id == eff_session_id)
+    if not unrestricted:
+        sections_q = (
+            sections_q.filter(Section.id.in_(permitted_sections))
+            if permitted_sections
+            else sections_q.filter(Section.id == -1)
+        )
+    sections = sections_q.order_by(
+        SchoolClass.numeric_level.asc(), SchoolClass.name.asc(), Section.name.asc()
+    ).all()
+    return classes, sections
 
 
 @students_bp.route("/")
@@ -180,17 +218,7 @@ def index():
         .order_by(AcademicSession.is_current.desc(), AcademicSession.id.desc())
         .all()
     )
-    classes_q = SchoolClass.query.filter_by(is_active=True)
-    if eff_session_id:
-        classes_q = classes_q.filter_by(academic_session_id=eff_session_id)
-    if not unrestricted:
-        classes_q = classes_q.filter(SchoolClass.id.in_(permitted_classes)) if permitted_classes else classes_q.filter(SchoolClass.id == -1)
-    classes = classes_q.order_by(SchoolClass.numeric_level.asc(), SchoolClass.name.asc()).all()
-
-    sections_q = Section.query.join(SchoolClass, Section.class_id == SchoolClass.id).filter(Section.is_active.is_(True))
-    if not unrestricted:
-        sections_q = sections_q.filter(Section.id.in_(permitted_sections)) if permitted_sections else sections_q.filter(Section.id == -1)
-    sections = sections_q.order_by(SchoolClass.numeric_level.asc(), Section.name.asc()).all()
+    classes, sections = _get_scoped_classes_and_sections(academic_session_id=eff_session_id)
 
     # Batch student counts per class for the class quick-filter strip
     cnt_q = db.session.query(Student.class_id, func.count(Student.id)).filter(Student.is_active.is_(True))
@@ -236,7 +264,7 @@ def profile(student_pk: int):
     )
     if student is None:
         abort(404)
-    if not can_access_class_section(class_id=student.class_id, section_id=student.section_id):
+    if not can_access_student(student):
         abort(403)
 
     year = request.args.get("year", type=int)
@@ -248,7 +276,7 @@ def profile(student_pk: int):
         "students/profile.html",
         student=student,
         profile=profile_data,
-        today_iso=date.today().isoformat(),
+        today_iso=get_app_today().isoformat(),
     )
 
 
@@ -259,10 +287,10 @@ def api_calendar(student_pk: int):
     student = db.session.get(Student, student_pk)
     if student is None:
         return jsonify({"ok": False, "message": "Student not found."}), 404
-    if not can_access_class_section(class_id=student.class_id, section_id=student.section_id):
+    if not can_access_student(student):
         return jsonify({"ok": False, "message": "Unauthorized student access."}), 403
 
-    today = date.today()
+    today = get_app_today()
     year = request.args.get("year", default=today.year, type=int)
     month = request.args.get("month", default=today.month, type=int)
     cal_data = get_student_month_calendar(student, year=year, month=month)
@@ -274,16 +302,10 @@ def api_calendar(student_pk: int):
 def register():
     """Register a new student (Admin or Admin-authorized Teacher)."""
     current_session = get_current_academic_session()
-    classes_q = SchoolClass.query.filter_by(is_active=True)
-    if current_session:
-        classes_q = classes_q.filter_by(academic_session_id=current_session.id)
-    classes = classes_q.order_by(SchoolClass.numeric_level.asc(), SchoolClass.name.asc()).all()
-    sections = (
-        Section.query.join(SchoolClass, Section.class_id == SchoolClass.id)
-        .filter(Section.is_active.is_(True))
-        .order_by(SchoolClass.numeric_level.asc(), Section.name.asc())
-        .all()
+    classes, sections = _get_scoped_classes_and_sections(
+        academic_session_id=current_session.id if current_session else None
     )
+    today_iso = get_app_today().isoformat()
 
     if request.method == "POST":
         student_id = (request.form.get("student_id") or "").strip().upper()
@@ -311,13 +333,24 @@ def register():
 
         section = db.session.get(Section, section_id) if section_id else None
         school_class = db.session.get(SchoolClass, class_id) if class_id else None
-        if not school_class or not section or section.class_id != school_class.id:
-            errors.append("Selected Section does not belong to the selected Class.")
+        if not school_class or not section or section.class_id != school_class.id or not section.is_active or not school_class.is_active:
+            errors.append("Selected Section does not belong to the selected active Class.")
         elif not can_access_class_section(class_id=school_class.id, section_id=section.id):
             abort(403)
 
         if not roll_raw.isdigit() or int(roll_raw) <= 0:
             errors.append("Roll Number must be a positive integer.")
+        elif school_class and section:
+            dup_roll = Student.query.filter_by(
+                class_id=school_class.id,
+                section_id=section.id,
+                roll_number=int(roll_raw),
+                academic_session_id=school_class.academic_session_id,
+            ).first()
+            if dup_roll:
+                errors.append(
+                    f"Roll Number {roll_raw} is already assigned to {dup_roll.full_name} in {school_class.name} - Section {section.name}."
+                )
 
         if gender and gender not in ("Male", "Female", "Other", "Prefer not to say"):
             errors.append("Invalid gender selection.")
@@ -329,13 +362,23 @@ def register():
             errors.append("Phone number must be 7-20 valid phone characters.")
 
         try:
-            reg_date = date.fromisoformat(reg_date_str) if reg_date_str else date.today()
+            reg_date = date.fromisoformat(reg_date_str) if reg_date_str else get_app_today()
         except ValueError:
             errors.append("Registration Date is invalid.")
-            reg_date = date.today()
+            reg_date = get_app_today()
 
         if alternative_only and biometric_consent:
             biometric_consent = False
+
+        if go_face:
+            if alternative_only:
+                errors.append(
+                    "Cannot proceed to Face Registration when 'Alternative Manual Attendance Only' is selected."
+                )
+            elif not biometric_consent:
+                errors.append(
+                    "Biometric consent must be checked before proceeding to Face Registration."
+                )
 
         photo_ok, photo_err, photo_filename = _save_student_photo(request.files.get("photo"))
         if not photo_ok:
@@ -350,7 +393,7 @@ def register():
                 "students/register.html",
                 classes=classes,
                 sections=sections,
-                today_iso=date.today().isoformat(),
+                today_iso=today_iso,
                 form_data=request.form,
             )
 
@@ -397,7 +440,7 @@ def register():
                 "students/register.html",
                 classes=classes,
                 sections=sections,
-                today_iso=date.today().isoformat(),
+                today_iso=today_iso,
                 form_data=request.form,
             )
 
@@ -410,7 +453,7 @@ def register():
         "students/register.html",
         classes=classes,
         sections=sections,
-        today_iso=date.today().isoformat(),
+        today_iso=today_iso,
         form_data={},
     )
 
@@ -422,19 +465,11 @@ def edit(student_pk: int):
     student = db.session.get(Student, student_pk)
     if student is None:
         abort(404)
-    if not can_access_class_section(class_id=student.class_id, section_id=student.section_id):
+    if not can_edit_student(student):
         abort(403)
 
-    current_session = get_current_academic_session()
-    classes_q = SchoolClass.query.filter_by(is_active=True)
-    if current_session:
-        classes_q = classes_q.filter_by(academic_session_id=current_session.id)
-    classes = classes_q.order_by(SchoolClass.numeric_level.asc(), SchoolClass.name.asc()).all()
-    sections = (
-        Section.query.join(SchoolClass, Section.class_id == SchoolClass.id)
-        .filter(Section.is_active.is_(True))
-        .order_by(SchoolClass.numeric_level.asc(), Section.name.asc())
-        .all()
+    classes, sections = _get_scoped_classes_and_sections(
+        academic_session_id=student.academic_session_id
     )
 
     if request.method == "POST":
@@ -566,7 +601,7 @@ def photo(student_pk: int):
     student = db.session.get(Student, student_pk)
     if student is None or not student.photo_filename:
         abort(404)
-    if not can_access_class_section(class_id=student.class_id, section_id=student.section_id):
+    if not can_access_student(student):
         abort(403)
     loaded = read_student_photo(student.photo_filename)
     if loaded is None:

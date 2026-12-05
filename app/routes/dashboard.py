@@ -13,6 +13,7 @@ from app.services.attendance_service import (
     get_dashboard_metrics,
     get_dynamic_dashboard_data,
 )
+from app.timezone import get_app_today
 
 dashboard_bp = Blueprint("dashboard", __name__, url_prefix="/dashboard")
 
@@ -28,10 +29,11 @@ def index():
         .order_by(AcademicSession.is_current.desc(), AcademicSession.id.desc())
         .all()
     )
-    today_iso = date.today().isoformat()
+    today = get_app_today()
+    today_iso = today.isoformat()
     initial_dynamic = get_dynamic_dashboard_data(
         academic_session_id=current_session.id if current_session else None,
-        att_date=date.today(),
+        att_date=today,
     )
     return render_template(
         "dashboard/index.html",
@@ -63,7 +65,7 @@ def api_data():
     if not can_access_class_section(class_id=class_id, section_id=section_id):
         return jsonify({"ok": False, "message": "You are not authorized to view that class or section."}), 403
 
-    att_date = date.today()
+    att_date = get_app_today()
     if date_str:
         try:
             att_date = date.fromisoformat(date_str)

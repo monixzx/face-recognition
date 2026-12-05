@@ -65,24 +65,33 @@ document.addEventListener('DOMContentLoaded', () => {
     closeDateInput.value = dateInput.value;
   }
 
-  function statusBadgeHtml(status) {
-    if (status === 'Present') return '<span class="badge badge-soft-success">Present</span>';
-    if (status === 'Late') return '<span class="badge badge-soft-warning">Late</span>';
+  function statusBadgeHtml(status, checkedOut) {
+    if (status === 'Present') {
+      return checkedOut
+        ? '<span class="badge badge-soft-success">Present</span> <span class="badge badge-soft-primary">Checked Out</span>'
+        : '<span class="badge badge-soft-success">Present</span>';
+    }
+    if (status === 'Late') {
+      return checkedOut
+        ? '<span class="badge badge-soft-warning">Late</span> <span class="badge badge-soft-primary">Checked Out</span>'
+        : '<span class="badge badge-soft-warning">Late</span>';
+    }
     if (status === 'Absent') return '<span class="badge badge-soft-danger">Absent</span>';
+    if (status === 'Excused') return '<span class="badge badge-soft-primary">Excused</span>';
     return '<span class="badge badge-soft-secondary">Unmarked</span>';
   }
 
   async function loadRoster() {
     syncCloseForm();
     if (!classSelect.value || !sectionSelect.value) {
-      rosterBody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-4">Select a Class and Section to load students.</td></tr>';
+      rosterBody.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-4">Select a Class and Section to load students.</td></tr>';
       return;
     }
 
     const url = `/attendance/api/roster?class_id=${encodeURIComponent(classSelect.value)}&section_id=${encodeURIComponent(sectionSelect.value)}&date=${encodeURIComponent(dateInput.value)}`;
     const { ok, data } = await fetch(url).then(async (r) => ({ ok: r.ok, data: await r.json() })).catch(() => ({ ok: false, data: {} }));
     if (!ok || !data.ok) {
-      rosterBody.innerHTML = '<tr><td colspan="6" class="text-center text-danger py-3">Failed to load class roster.</td></tr>';
+      rosterBody.innerHTML = `<tr><td colspan="8" class="text-center text-danger py-3">${escapeHtml(data.message || 'Failed to load class roster.')}</td></tr>`;
       return;
     }
 
@@ -99,7 +108,7 @@ document.addEventListener('DOMContentLoaded', () => {
     cutoffLabel.textContent = data.late_cutoff || '09:15';
 
     if (!data.roster.length) {
-      rosterBody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-4">No active students registered in this class and section.</td></tr>';
+      rosterBody.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-4">No active students registered in this class and section.</td></tr>';
       return;
     }
 
@@ -112,17 +121,24 @@ document.addEventListener('DOMContentLoaded', () => {
           ? '<span class="badge badge-soft-primary">Face Ready</span>'
           : '<span class="badge badge-soft-warning">No Face</span>';
 
+      const checkoutBtnHtml = st.can_checkout
+        ? `<button type="button" class="btn btn-outline-primary manual-checkout-btn" data-pk="${st.student_pk}" title="Record Check-Out"><i class="bi bi-box-arrow-right"></i> Out</button>`
+        : '';
+
       tr.innerHTML = `
         <td>${st.roll_number}</td>
-        <td><code>${st.student_id}</code></td>
+        <td><code>${escapeHtml(st.student_id)}</code></td>
         <td>
-          <div class="fw-semibold">${st.full_name}</div>
+          <div class="fw-semibold">${escapeHtml(st.full_name)}</div>
           <div>${faceTag}</div>
         </td>
-        <td>${statusBadgeHtml(st.status)}</td>
-        <td>${st.check_in_time}</td>
-        <td class="text-end">
+        <td>${statusBadgeHtml(st.status, st.checked_out)}</td>
+        <td class="text-nowrap">${escapeHtml(st.check_in_time)}</td>
+        <td class="text-nowrap">${escapeHtml(st.check_out_time || '-')}</td>
+        <td class="text-nowrap small">${escapeHtml(st.total_duration || '-')}</td>
+        <td class="text-end text-nowrap">
           <div class="btn-group btn-group-sm" role="group">
+            ${checkoutBtnHtml}
             <button type="button" class="btn btn-outline-success manual-mark-btn" data-pk="${st.student_pk}" data-status="Present" title="Mark Present">P</button>
             <button type="button" class="btn btn-outline-warning manual-mark-btn" data-pk="${st.student_pk}" data-status="Late" title="Mark Late">L</button>
             <button type="button" class="btn btn-outline-danger manual-mark-btn" data-pk="${st.student_pk}" data-status="Absent" title="Mark Absent">A</button>
@@ -134,6 +150,42 @@ document.addEventListener('DOMContentLoaded', () => {
     rosterBody.querySelectorAll('.manual-mark-btn').forEach((btn) => {
       btn.addEventListener('click', () => markManual(Number(btn.dataset.pk), btn.dataset.status, 'manual_entry', null));
     });
+    rosterBody.querySelectorAll('.manual-checkout-btn').forEach((btn) => {
+      btn.addEventListener('click', () => performCheckout(Number(btn.dataset.pk), btn));
+    });
+  }
+
+  async function performCheckout(studentPk, triggerBtn) {
+    if (!studentPk) return;
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
+    }
+    const { ok, data } = await SRRL.fetchJson('/attendance/api/checkout', {
+      method: 'POST',
+      body: JSON.stringify({
+        student_pk: studentPk,
+        date: dateInput.value,
+      }),
+    }).catch(() => ({ ok: false, data: { message: 'Network error while recording Check-Out.' } }));
+
+    if (ok && data.ok) {
+      showFeedback(
+        'success',
+        `<div class="fw-bold"><i class="bi bi-check-circle-fill me-1"></i> ${escapeHtml(data.message)}</div>` +
+        `<div class="mt-1 small"><strong>${escapeHtml(data.student_name)}</strong> (<code>${escapeHtml(data.student_id)}</code>) &bull; ` +
+        `Check-In: <strong>${escapeHtml(data.check_in_time)}</strong> &bull; ` +
+        `Check-Out: <strong>${escapeHtml(data.check_out_time)}</strong> &bull; ` +
+        `Duration: <strong>${escapeHtml(data.total_duration)}</strong></div>`
+      );
+      await loadRoster();
+    } else {
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        triggerBtn.innerHTML = '<i class="bi bi-box-arrow-right"></i> Out';
+      }
+      showFeedback('danger', `<i class="bi bi-exclamation-octagon-fill me-1"></i> ${escapeHtml(data.message || 'Check-Out failed.')}`);
+    }
   }
 
   async function markManual(studentPk, status, method, confidence) {
@@ -224,9 +276,12 @@ document.addEventListener('DOMContentLoaded', () => {
       if (face.status === 'marked') {
         color = '#22c55e';
         label = `${face.student_name} (${face.attendance_status || 'Present'} • ${pct}%)`;
+      } else if (face.status === 'already_checked_out') {
+        color = '#3b82f6';
+        label = `${face.student_name} (Checked Out)`;
       } else if (face.status === 'already_marked') {
-        color = '#22c55e';
-        label = `${face.student_name} (Marked)`;
+        color = '#0ea5e9';
+        label = `${face.student_name} (Checked In)`;
       } else if (face.status === 'needs_verification') {
         color = '#f59e0b';
         label = `Verify: ${face.student_name} (${pct}%)`;
@@ -258,7 +313,7 @@ document.addEventListener('DOMContentLoaded', () => {
     isScanning = true;
     const isMultiFace = multiFaceToggle ? multiFaceToggle.checked : false;
     try {
-      const { data } = await SRRL.fetchJson('/attendance/api/recognize', {
+      const { ok: httpOk, status: httpStatus, data } = await SRRL.fetchJson('/attendance/api/recognize', {
         method: 'POST',
         body: JSON.stringify({
           frame: frameDataUrl,
@@ -268,6 +323,13 @@ document.addEventListener('DOMContentLoaded', () => {
           multi_face: isMultiFace,
         }),
       });
+
+      if (!httpOk && httpStatus === 403) {
+        stopAutoLoop();
+        drawFaceOverlays([]);
+        showFeedback('danger', `<i class="bi bi-shield-exclamation me-1"></i> ${escapeHtml(data.message || 'Unauthorized attendance operation.')}`);
+        return;
+      }
 
       if (data.status === 'session_closed') {
         stopAutoLoop();
@@ -292,7 +354,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         let queueUpdated = false;
         (data.results || []).forEach((item) => {
-          if ((item.status === 'marked' || item.status === 'already_marked') && item.student_pk) {
+          if ((item.status === 'marked' || item.status === 'already_marked' || item.status === 'already_checked_out') && item.student_pk) {
             if (pendingQueue.delete(item.student_pk)) queueUpdated = true;
           } else if (item.status === 'needs_verification' && item.student_pk) {
             pendingQueue.set(item.student_pk, item);
@@ -301,35 +363,80 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         if (queueUpdated) renderPendingQueue();
 
+        const alreadyList = Array.isArray(data.already_checked_in_students) ? data.already_checked_in_students : [];
+        const alreadyCardsHtml = alreadyList.map((st) => `
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 border rounded p-2 mt-2 bg-white text-dark">
+            <div class="small">
+              <div class="fw-bold"><i class="bi bi-info-circle-fill text-warning me-1"></i> Attendance Already Marked &mdash; This student has already checked in today.</div>
+              <div>
+                <strong>${escapeHtml(st.student_name)}</strong> (<code>${escapeHtml(st.student_id)}</code>) &bull;
+                Check-In: <strong>${escapeHtml(st.check_in_time)}</strong> &bull;
+                Status: <strong>${escapeHtml(st.attendance_status)}</strong>
+              </div>
+            </div>
+            ${st.can_checkout ? `<button type="button" class="btn btn-primary btn-sm feedback-checkout-btn" data-pk="${st.student_pk}"><i class="bi bi-box-arrow-right me-1"></i> Check-Out</button>` : ''}
+          </div>`).join('');
+
         if (data.marked_count > 0) {
           const namesHtml = (data.marked_students || []).map((n) => escapeHtml(n)).join(', ');
           showFeedback(
             'success',
-            `<strong>Attendance Marked (${data.marked_count})!</strong> ${namesHtml}<div class="small mt-1">${escapeHtml(data.message)}</div>`
+            `<strong>Check-In Successful (${data.marked_count})!</strong> ${namesHtml}<div class="small mt-1">${escapeHtml(data.message)}</div>${alreadyCardsHtml}`
           );
           await loadRoster();
-        } else if (data.already_marked_count > 0) {
-          showFeedback('info', escapeHtml(data.message));
+        } else if (alreadyList.length > 0) {
+          showFeedback(
+            'warning',
+            `<div class="fw-semibold">${escapeHtml(data.message)}</div>${alreadyCardsHtml}`
+          );
+        } else if (data.already_checked_out_count > 0) {
+          showFeedback('info', `<i class="bi bi-check2-all me-1"></i> ${escapeHtml(data.message)}`);
         } else if (data.needs_verification_count > 0) {
           showFeedback('warning', `${escapeHtml(data.message)} Confirm students in the verification panel below.`);
         } else {
           showFeedback('secondary', escapeHtml(data.message || 'Faces detected but not recognized.'));
         }
+        feedAlert.querySelectorAll('.feedback-checkout-btn').forEach((btn) => {
+          btn.addEventListener('click', () => performCheckout(Number(btn.dataset.pk), btn));
+        });
         return;
       }
 
-      // Single-face mode fallback
+      // Single-face mode
       if (detectedFacesBadge) detectedFacesBadge.classList.add('d-none');
       drawFaceOverlays(data.bbox ? [data] : []);
 
       if (data.status === 'marked') {
         showFeedback(
           'success',
-          `<strong>Attendance Marked!</strong> ${escapeHtml(data.student_name)} (<code>${escapeHtml(data.student_id)}</code>) — Status: <strong>${escapeHtml(data.attendance_status)}</strong> at ${escapeHtml(data.check_in_time)} (Confidence: ${Math.round((data.confidence || 0) * 100)}%).`
+          `<strong>Check-In Successful!</strong> ${escapeHtml(data.student_name)} (<code>${escapeHtml(data.student_id)}</code>) &mdash; Status: <strong>${escapeHtml(data.attendance_status)}</strong> at ${escapeHtml(data.check_in_time)} (Confidence: ${Math.round((data.confidence || 0) * 100)}%).`
         );
         await loadRoster();
       } else if (data.status === 'already_marked') {
-        showFeedback('info', escapeHtml(data.message));
+        const checkoutBtn = data.can_checkout
+          ? `<button type="button" class="btn btn-primary btn-sm ms-auto" id="feedbackCheckoutBtn"><i class="bi bi-box-arrow-right me-1"></i> Check-Out</button>`
+          : '';
+        showFeedback(
+          'warning',
+          `<div class="d-flex flex-wrap align-items-center justify-content-between gap-2">` +
+          `<div>` +
+          `<div class="fw-bold"><i class="bi bi-exclamation-triangle-fill me-1"></i> Attendance Already Marked &mdash; This student has already checked in today.</div>` +
+          `<div class="mt-1 small"><strong>Student:</strong> ${escapeHtml(data.student_name)} (<code>${escapeHtml(data.student_id)}</code>) &bull; ` +
+          `<strong>Check-In:</strong> ${escapeHtml(data.check_in_time)} &bull; ` +
+          `<strong>Status:</strong> ${escapeHtml(data.attendance_status)}</div>` +
+          `</div>${checkoutBtn}</div>`
+        );
+        const fbBtn = document.getElementById('feedbackCheckoutBtn');
+        if (fbBtn && data.student_pk) {
+          fbBtn.addEventListener('click', () => performCheckout(Number(data.student_pk), fbBtn));
+        }
+      } else if (data.status === 'already_checked_out') {
+        showFeedback(
+          'info',
+          `<div class="fw-bold"><i class="bi bi-check2-all me-1"></i> Attendance Session Completed</div>` +
+          `<div class="small mt-1"><strong>${escapeHtml(data.student_name)}</strong> (<code>${escapeHtml(data.student_id)}</code>) &bull; ` +
+          `Check-In: ${escapeHtml(data.check_in_time)} &bull; Check-Out: ${escapeHtml(data.check_out_time)} &bull; Duration: ${escapeHtml(data.total_duration)}</div>`
+        );
       } else if (data.status === 'needs_verification' && verifyModal) {
         stopAutoLoop();
         pendingCandidate = data;

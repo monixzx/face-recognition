@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta, timezone
 
+from flask import current_app, has_app_context
+
 from app.extensions import db
 from app.models import (
     AcademicSession,
@@ -15,6 +17,7 @@ from app.models import (
     Section,
     Student,
     Teacher,
+    TeacherSectionAssignment,
 )
 
 
@@ -37,16 +40,58 @@ STANDARD_CLASSES: list[tuple[str, int]] = [
 ]
 
 
+STANDARD_SECTIONS: tuple[str, ...] = ("A", "B", "C")
+
+
+def get_standard_sections() -> tuple[str, ...]:
+    """Return centrally configured standard section names (A, B, C)."""
+    if has_app_context():
+        configured = current_app.config.get("STANDARD_SECTIONS")
+        if configured:
+            return tuple(str(s).strip().upper() for s in configured if str(s).strip())
+    return STANDARD_SECTIONS
+
+
+def ensure_class_sections(
+    school_class: SchoolClass,
+    section_names: tuple[str, ...] | None = None,
+) -> int:
+    """Idempotently ensure a SchoolClass has all configured standard sections (A, B, C)."""
+    targets = section_names or get_standard_sections()
+    existing_secs = {
+        s.name.upper(): s for s in Section.query.filter_by(class_id=school_class.id).all()
+    }
+    level = school_class.numeric_level if school_class.numeric_level is not None else 1
+    room_prefix = max(1, level + 3) if level < 1 else level
+    added = 0
+    for idx, sec_name in enumerate(targets):
+        clean_name = sec_name.strip().upper()
+        if not clean_name or clean_name in existing_secs:
+            continue
+        sec = Section(
+            name=clean_name,
+            class_id=school_class.id,
+            room_number=f"{room_prefix}0{idx + 1}",
+            is_active=True,
+        )
+        db.session.add(sec)
+        existing_secs[clean_name] = sec
+        added += 1
+    return added
+
+
 def ensure_standard_classes(
     academic_session_id: int,
-    default_sections: tuple[str, ...] = ("A",),
+    default_sections: tuple[str, ...] | None = None,
 ) -> dict[str, int]:
     """
-    Idempotently provision all classes from Nursery to Grade 12 for an academic session.
+    Idempotently provision all classes from Nursery to Grade 12 for an academic session
+    and ensure each class has Sections A, B, and C.
     Existing classes and sections are preserved untouched.
     """
     classes_added = 0
     sections_added = 0
+    target_sections = default_sections or get_standard_sections()
 
     existing_classes = {
         c.name: c
@@ -69,20 +114,7 @@ def ensure_standard_classes(
         elif cls.numeric_level is None:
             cls.numeric_level = level
 
-        existing_secs = {
-            s.name for s in Section.query.filter_by(class_id=cls.id).all()
-        }
-        if not existing_secs:
-            for idx, sec_name in enumerate(default_sections):
-                room_prefix = max(1, level + 3) if level < 1 else level
-                sec = Section(
-                    name=sec_name,
-                    class_id=cls.id,
-                    room_number=f"{room_prefix}0{idx + 1}",
-                    is_active=True,
-                )
-                db.session.add(sec)
-                sections_added += 1
+        sections_added += ensure_class_sections(cls, section_names=target_sections)
 
     db.session.flush()
     return {"classes_added": classes_added, "sections_added": sections_added}
@@ -164,11 +196,15 @@ def seed_demo_data(create_sample_records: bool = True) -> None:
         sec_9a = Section(name="A", class_id=c9.id, class_teacher_id=t2.id if t2 else None, room_number="204")
         sec_10a = Section(name="A", class_id=c10.id, class_teacher_id=t1.id if t1 else None, room_number="301")
         sec_10b = Section(name="B", class_id=c10.id, class_teacher_id=t2.id if t2 else None, room_number="302")
-        db.session.add_all([sec_8a, sec_9a, sec_10a, sec_10b])
+        sec_10c = Section(name="C", class_id=c10.id, class_teacher_id=t1.id if t1 else None, room_number="303")
+        db.session.add_all([sec_8a, sec_9a, sec_10a, sec_10b, sec_10c])
         db.session.flush()
-        ensure_standard_classes(session.id, default_sections=("A",))
+        for sec in (sec_8a, sec_9a, sec_10a, sec_10b, sec_10c):
+            if sec.class_teacher_id:
+                db.session.add(TeacherSectionAssignment(teacher_id=sec.class_teacher_id, section_id=sec.id))
+        ensure_standard_classes(session.id)
     else:
-        ensure_standard_classes(session.id, default_sections=("A",))
+        ensure_standard_classes(session.id)
         c8 = SchoolClass.query.filter_by(name="Grade 8").first() or SchoolClass.query.first()
         if c8 is None:
             db.session.commit()

@@ -7,21 +7,75 @@ from datetime import date
 
 from flask import Blueprint, flash, redirect, render_template, request, url_for
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import joinedload
 
 from app.extensions import db
-from app.models import AcademicSession, AuditLog, SchoolClass, Section, Teacher
+from app.models import AcademicSession, AuditLog, SchoolClass, Section, Teacher, TeacherSectionAssignment
 from app.security import admin_required, record_audit
-from app.services.seed_service import ensure_standard_classes
+from app.services.attendance_service import get_current_academic_session
+from app.services.seed_service import ensure_class_sections, ensure_standard_classes
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
+def _parse_section_ids(raw_values: list[str]) -> list[int]:
+    """Parse and deduplicate positive integer section IDs from form submissions."""
+    seen: set[int] = set()
+    parsed: list[int] = []
+    for raw in raw_values:
+        val = (raw or "").strip()
+        if val.isdigit():
+            sid = int(val)
+            if sid not in seen:
+                seen.add(sid)
+                parsed.append(sid)
+    return parsed
+
+
+def _sync_teacher_section_assignments(teacher: Teacher, section_ids: list[int]) -> list[str]:
+    """Replace a teacher's assigned sections and keep Section.class_teacher_id consistent."""
+    valid_sections = (
+        Section.query.options(joinedload(Section.school_class))
+        .filter(Section.id.in_(section_ids), Section.is_active.is_(True))
+        .all()
+        if section_ids
+        else []
+    )
+    valid_id_set = {s.id for s in valid_sections}
+
+    # Remove prior assignments for this teacher
+    TeacherSectionAssignment.query.filter_by(teacher_id=teacher.id).delete(synchronize_session=False)
+
+    # Clear legacy class_teacher_id for sections unassigned from this teacher
+    previously_primary = Section.query.filter_by(class_teacher_id=teacher.id).all()
+    for sec in previously_primary:
+        if sec.id not in valid_id_set:
+            sec.class_teacher_id = None
+
+    labels: list[str] = []
+    for sec in sorted(
+        valid_sections,
+        key=lambda s: (
+            s.school_class.numeric_level if s.school_class and s.school_class.numeric_level is not None else 999,
+            s.school_class.name if s.school_class else "",
+            s.name,
+        ),
+    ):
+        db.session.add(TeacherSectionAssignment(teacher_id=teacher.id, section_id=sec.id))
+        if sec.class_teacher_id is None:
+            sec.class_teacher_id = teacher.id
+        cls_name = sec.school_class.name if sec.school_class else f"Class {sec.class_id}"
+        labels.append(f"{cls_name} - Sec {sec.name}")
+
+    return labels
+
+
 @admin_bp.route("/teachers", methods=["GET", "POST"])
 @admin_required
 def teachers():
-    """List and create teacher accounts."""
+    """List and create teacher accounts with multi-class/section assignments."""
     if request.method == "POST":
         employee_id = (request.form.get("employee_id") or "").strip().upper()
         username = (request.form.get("username") or "").strip()
@@ -31,6 +85,7 @@ def teachers():
         department = (request.form.get("department") or "").strip()
         password = request.form.get("password") or ""
         can_register = request.form.get("can_register_students") == "on"
+        assigned_section_ids = _parse_section_ids(request.form.getlist("assigned_section_ids"))
 
         errors = []
         if not re.match(r"^[A-Za-z0-9_-]{3,32}$", employee_id):
@@ -70,24 +125,64 @@ def teachers():
             teacher.set_password(password)
             db.session.add(teacher)
             db.session.flush()
+            assigned_labels = _sync_teacher_section_assignments(teacher, assigned_section_ids)
             record_audit(
                 action="TEACHER_CREATED",
                 target_type="Teacher",
                 target_id=teacher.employee_id,
-                details=f"Created teacher {teacher.full_name} (can_register_students={can_register}).",
+                details=(
+                    f"Created teacher {teacher.full_name} (can_register_students={can_register}, "
+                    f"sections={assigned_labels or ['None']})."
+                ),
             )
             db.session.commit()
             flash(f"Teacher account for {teacher.full_name} created.", "success")
             return redirect(url_for("admin.teachers"))
 
     all_teachers = Teacher.query.order_by(Teacher.is_active.desc(), Teacher.full_name.asc()).all()
-    return render_template("admin/teachers.html", teachers=all_teachers)
+    current_session = get_current_academic_session()
+    sections_q = (
+        Section.query.options(joinedload(Section.school_class).joinedload(SchoolClass.academic_session))
+        .join(SchoolClass, Section.class_id == SchoolClass.id)
+        .filter(Section.is_active.is_(True), SchoolClass.is_active.is_(True))
+    )
+    if current_session:
+        sections_q = sections_q.filter(SchoolClass.academic_session_id == current_session.id)
+    available_sections = sections_q.order_by(
+        SchoolClass.numeric_level.asc(), SchoolClass.name.asc(), Section.name.asc()
+    ).all()
+
+    teacher_section_map: dict[int, set[int]] = {t.id: set() for t in all_teachers}
+    for sec in Section.query.filter(Section.class_teacher_id.isnot(None), Section.is_active.is_(True)).all():
+        if sec.class_teacher_id in teacher_section_map:
+            teacher_section_map[sec.class_teacher_id].add(sec.id)
+    for row in TeacherSectionAssignment.query.all():
+        if row.teacher_id in teacher_section_map:
+            teacher_section_map[row.teacher_id].add(row.section_id)
+
+    section_lookup = {
+        s.id: f"{s.school_class.name} - Sec {s.name}"
+        for s in Section.query.options(joinedload(Section.school_class)).filter_by(is_active=True).all()
+        if s.school_class
+    }
+    teacher_assignment_labels: dict[int, list[str]] = {
+        tid: sorted([section_lookup[sid] for sid in sids if sid in section_lookup])
+        for tid, sids in teacher_section_map.items()
+    }
+
+    return render_template(
+        "admin/teachers.html",
+        teachers=all_teachers,
+        available_sections=available_sections,
+        teacher_section_map=teacher_section_map,
+        teacher_assignment_labels=teacher_assignment_labels,
+    )
 
 
 @admin_bp.route("/teachers/<int:teacher_id>/edit", methods=["POST"])
 @admin_required
 def edit_teacher(teacher_id: int):
-    """Edit teacher details, authorization, or reset password."""
+    """Edit teacher details, authorization, assigned classes/sections, or reset password."""
     teacher = db.session.get(Teacher, teacher_id)
     if teacher is None:
         flash("Teacher account not found.", "danger")
@@ -99,6 +194,7 @@ def edit_teacher(teacher_id: int):
     department = (request.form.get("department") or "").strip()
     can_register = request.form.get("can_register_students") == "on"
     new_password = request.form.get("new_password") or ""
+    assigned_section_ids = _parse_section_ids(request.form.getlist("assigned_section_ids"))
 
     if len(full_name) < 2 or not EMAIL_RE.match(email):
         flash("Full name and valid email are required.", "danger")
@@ -109,22 +205,28 @@ def edit_teacher(teacher_id: int):
         flash("Another teacher already uses that email address.", "danger")
         return redirect(url_for("admin.teachers"))
 
+    if new_password and len(new_password) < 8:
+        flash("New password must be at least 8 characters.", "danger")
+        return redirect(url_for("admin.teachers"))
+
     teacher.full_name = full_name
     teacher.email = email
     teacher.phone = phone or None
     teacher.department = department or None
     teacher.can_register_students = can_register
     if new_password:
-        if len(new_password) < 8:
-            flash("New password must be at least 8 characters.", "danger")
-            return redirect(url_for("admin.teachers"))
         teacher.set_password(new_password)
+
+    assigned_labels = _sync_teacher_section_assignments(teacher, assigned_section_ids)
 
     record_audit(
         action="TEACHER_UPDATED",
         target_type="Teacher",
         target_id=teacher.employee_id,
-        details=f"Updated {teacher.full_name}; student_reg_auth={can_register}.",
+        details=(
+            f"Updated {teacher.full_name}; student_reg_auth={can_register}; "
+            f"sections={assigned_labels or ['None']}."
+        ),
     )
     db.session.commit()
     flash(f"Updated teacher {teacher.full_name}.", "success")
@@ -270,14 +372,15 @@ def create_class():
     try:
         db.session.add(cls)
         db.session.flush()
+        sections_added = ensure_class_sections(cls)
         record_audit(
             action="CLASS_CREATED",
             target_type="SchoolClass",
             target_id=str(cls.id),
-            details=f"Created class '{name}' in session ID {session_id}.",
+            details=f"Created class '{name}' in session ID {session_id} with {sections_added} standard section(s).",
         )
         db.session.commit()
-        flash(f"Class '{name}' added.", "success")
+        flash(f"Class '{name}' added with Sections A, B, and C.", "success")
     except IntegrityError:
         db.session.rollback()
         flash(f"Class '{name}' already exists in this academic session.", "danger")
@@ -307,6 +410,8 @@ def create_section():
     try:
         db.session.add(sec)
         db.session.flush()
+        if teacher_id:
+            db.session.add(TeacherSectionAssignment(teacher_id=teacher_id, section_id=sec.id))
         record_audit(
             action="SECTION_CREATED",
             target_type="Section",
@@ -331,7 +436,7 @@ def provision_standard_classes():
         flash("Select a valid academic session.", "danger")
         return redirect(url_for("admin.academics"))
 
-    summary = ensure_standard_classes(sess.id, default_sections=("A",))
+    summary = ensure_standard_classes(sess.id)
     record_audit(
         action="STANDARD_CLASSES_PROVISIONED",
         target_type="AcademicSession",

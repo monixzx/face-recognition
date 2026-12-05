@@ -127,7 +127,9 @@
           <th>Student Name</th>
           <th>Class &amp; Section</th>
           <th>Status</th>
-          <th>Check-in Time</th>
+          <th>Check-in</th>
+          <th>Check-out</th>
+          <th>Duration</th>
           <th>Verification</th>
           <th>Remarks</th>
           <th class="text-end">Correct</th>
@@ -158,6 +160,8 @@
             {% endif %}
           </td>
           <td class="text-nowrap">{{ row.check_in_time }}</td>
+          <td class="text-nowrap">{{ row.check_out_time }}</td>
+          <td class="text-nowrap small">{{ row.total_duration }}</td>
           <td><span class="badge badge-soft-secondary">{{ row.verification_label }}</span></td>
           <td class="small text-muted">{{ row.remarks }}</td>
           <td class="text-end">
@@ -167,6 +171,7 @@
                     data-student-id="{{ row.student_id }}"
                     data-status="{{ row.status }}"
                     data-checkin="{{ '' if row.check_in_time == '-' else row.check_in_time }}"
+                    data-checkout="{{ '' if row.check_out_time == '-' else row.check_out_time }}"
                     data-remarks="{{ '' if row.remarks == '-' else row.remarks }}">
               <i class="bi bi-pencil-square"></i> Edit
             </button>
@@ -174,7 +179,7 @@
         </tr>
         {% else %}
         <tr>
-          <td colspan="9" class="text-center text-muted py-4">No active students match the filter in this session.</td>
+          <td colspan="11" class="text-center text-muted py-4">No active students match the filter in this session.</td>
         </tr>
         {% endfor %}
       </tbody>
@@ -224,9 +229,15 @@
               </select>
             </div>
           </div>
-          <div class="mb-3">
-            <label class="form-label small fw-semibold" for="detCorrCheckIn">Check-in Time (optional for Present/Late)</label>
-            <input type="time" step="1" id="detCorrCheckIn" class="form-control form-control-sm">
+          <div class="row g-2 mb-3">
+            <div class="col-6">
+              <label class="form-label small fw-semibold" for="detCorrCheckIn">Check-in Time (optional)</label>
+              <input type="time" step="1" id="detCorrCheckIn" class="form-control form-control-sm">
+            </div>
+            <div class="col-6">
+              <label class="form-label small fw-semibold" for="detCorrCheckOut">Check-out Time (optional)</label>
+              <input type="time" step="1" id="detCorrCheckOut" class="form-control form-control-sm">
+            </div>
           </div>
           <div class="mb-3">
             <label class="form-label small fw-semibold" for="detCorrReason">Reason for Correction *</label>
@@ -260,6 +271,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const dateInput = document.getElementById('detCorrDate');
   const statusSelect = document.getElementById('detCorrStatus');
   const checkInInput = document.getElementById('detCorrCheckIn');
+  const checkOutInput = document.getElementById('detCorrCheckOut');
   const reasonInput = document.getElementById('detCorrReason');
   const confirmCheck = document.getElementById('detCorrConfirm');
   const alertBox = document.getElementById('detCorrAlert');
@@ -271,6 +283,7 @@ document.addEventListener('DOMContentLoaded', () => {
       infoBox.innerHTML = `<strong>${SRRL.escapeHtml(btn.dataset.studentName)}</strong> (<code>${SRRL.escapeHtml(btn.dataset.studentId)}</code>)`;
       statusSelect.value = ['Present', 'Late', 'Absent', 'Excused'].includes(btn.dataset.status) ? btn.dataset.status : 'Present';
       checkInInput.value = btn.dataset.checkin || '';
+      if (checkOutInput) checkOutInput.value = btn.dataset.checkout || '';
       reasonInput.value = btn.dataset.remarks || '';
       confirmCheck.checked = false;
       alertBox.className = 'alert d-none small mb-3';
@@ -289,6 +302,7 @@ document.addEventListener('DOMContentLoaded', () => {
           date: dateInput.value,
           status: statusSelect.value,
           check_in_time: checkInInput.value || null,
+          check_out_time: checkOutInput ? (checkOutInput.value || null) : null,
           remarks: reasonInput.value.trim(),
           verification_method: 'manual_corrected',
           allow_update: true,

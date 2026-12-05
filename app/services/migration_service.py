@@ -11,7 +11,9 @@ from flask import current_app
 from sqlalchemy import inspect, text
 
 from app.extensions import db
-from app.models import Attendance, AttendanceSession
+from app.models import Attendance, AttendanceSession, SchoolClass, Section, TeacherSectionAssignment
+from app.services.seed_service import ensure_class_sections
+from app.timezone import get_app_today
 
 REQUIRED_INDEXES: List[Tuple[str, str, Tuple[str, ...]]] = [
     ("ix_classes_session_active_level", "classes", ("academic_session_id", "is_active", "numeric_level")),
@@ -28,6 +30,8 @@ REQUIRED_INDEXES: List[Tuple[str, str, Tuple[str, ...]]] = [
     ),
     ("ix_attendance_att_session_id", "attendance", ("attendance_session_id",)),
     ("ix_attendance_method", "attendance", ("verification_method",)),
+    ("ix_tsa_teacher", "teacher_section_assignments", ("teacher_id",)),
+    ("ix_tsa_section", "teacher_section_assignments", ("section_id",)),
 ]
 
 
@@ -66,6 +70,15 @@ def _needs_schema_updates() -> bool:
             if "theme_preference" not in cols:
                 return True
 
+    if "teacher_section_assignments" not in existing_tables:
+        return True
+
+    if "attendance" in existing_tables:
+        att_cols = {c["name"] for c in inspector.get_columns("attendance")}
+        for col in ("check_out_time", "check_out_by_role", "check_out_by_name"):
+            if col not in att_cols:
+                return True
+
     for idx_name, tbl_name, _ in REQUIRED_INDEXES:
         if tbl_name in existing_tables:
             idx_names = {idx["name"] for idx in inspector.get_indexes(tbl_name) if idx.get("name")}
@@ -88,7 +101,7 @@ def backfill_attendance_sessions() -> Tuple[int, int]:
     if not orphan_records:
         return 0, 0
 
-    today = date.today()
+    today = get_app_today()
     cutoff = str(current_app.config.get("LATE_ARRIVAL_CUTOFF_TIME", "09:15"))
     now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
     sessions_created = 0
@@ -165,6 +178,18 @@ def run_safe_migrations(create_backup: bool = True, backfill_sessions: bool = Tr
                 )
                 columns_added.append(f"{tbl}.theme_preference")
 
+    if "attendance" in existing_tables:
+        att_cols = {c["name"] for c in inspector.get_columns("attendance")}
+        if "check_out_time" not in att_cols:
+            db.session.execute(text("ALTER TABLE attendance ADD COLUMN check_out_time TIME NULL"))
+            columns_added.append("attendance.check_out_time")
+        if "check_out_by_role" not in att_cols:
+            db.session.execute(text("ALTER TABLE attendance ADD COLUMN check_out_by_role VARCHAR(20) NULL"))
+            columns_added.append("attendance.check_out_by_role")
+        if "check_out_by_name" not in att_cols:
+            db.session.execute(text("ALTER TABLE attendance ADD COLUMN check_out_by_name VARCHAR(120) NULL"))
+            columns_added.append("attendance.check_out_by_name")
+
     for idx_name, tbl_name, idx_cols in REQUIRED_INDEXES:
         if tbl_name in existing_tables:
             idx_names = {idx["name"] for idx in inspector.get_indexes(tbl_name) if idx.get("name")}
@@ -175,6 +200,27 @@ def run_safe_migrations(create_backup: bool = True, backfill_sessions: bool = Tr
 
     db.session.commit()
 
+    # Backfill teacher_section_assignments from Section.class_teacher_id safely
+    assignments_added = 0
+    existing_pairs = {
+        (row.teacher_id, row.section_id)
+        for row in TeacherSectionAssignment.query.all()
+    }
+    for sec in Section.query.filter(Section.class_teacher_id.isnot(None)).all():
+        pair = (sec.class_teacher_id, sec.id)
+        if pair not in existing_pairs:
+            db.session.add(TeacherSectionAssignment(teacher_id=sec.class_teacher_id, section_id=sec.id))
+            existing_pairs.add(pair)
+            assignments_added += 1
+
+    # Ensure existing active classes have standard Sections A, B, C
+    sections_added = 0
+    for cls in SchoolClass.query.filter_by(is_active=True).all():
+        sections_added += ensure_class_sections(cls)
+
+    if assignments_added or sections_added:
+        db.session.commit()
+
     sessions_created = 0
     records_linked = 0
     if backfill_sessions:
@@ -184,6 +230,8 @@ def run_safe_migrations(create_backup: bool = True, backfill_sessions: bool = Tr
         "backup_path": backup_path,
         "columns_added": columns_added,
         "indexes_added": indexes_added,
+        "assignments_added": assignments_added,
+        "sections_added": sections_added,
         "sessions_created": sessions_created,
         "records_linked": records_linked,
     }
